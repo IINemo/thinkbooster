@@ -1,5 +1,7 @@
 #!/bin/bash
-# One fit-split shard of the Qwen3.6 BELT generation: ./run_fit_shard.sh <gpu> <shard> <count>
+# One shard of the Qwen3.6 BELT generation: ./run_fit_shard.sh <gpu> <shard> <count>
+# BELT_SPLIT picks the pool split (fit by default, or select); shard N of a
+# <count>-way cut of it goes to <split><count>/shard<N>.
 source /mnt/data/users/vlad.smirnov/belt_qwen36/env.sh
 # BELT_v3: BELT_v2 (indented-blank-line block stops, cap on chains in flight)
 # plus edit 9, one vLLM request per chain. Output goes to fit<count>/shard<N>,
@@ -20,11 +22,12 @@ MAX_SEQS=${BELT_MAX_NUM_SEQS:-32}
 export BELT_MAX_ACTIVE_CHAINS=${BELT_MAX_ACTIVE_CHAINS:-32}
 export BELT_LOG_EVERY_CHAINS=32
 SNAP=/mnt/data/users/vlad.smirnov/hf_cache/hub/models--Qwen--Qwen3.6-35B-A3B-FP8/snapshots/c653bba46dfa06e9658dcc0b0dc87fe4685f14a2
-OUT=$B/full/fit$3/shard$2
+SPLIT=${BELT_SPLIT:-fit}
+OUT=$B/full/$SPLIT$3/shard$2
 cd $BELT_DIR/scripts/source_variants/olmo_code
 # Own process group, so the watchdog below can take vLLM's engine process too.
 PYTHONPATH="$PWD:$BELT_DIR" setsid $PY -m rl_controller.scripts.single_cot_probe \
-  --manifest $B/pool/manifest.jsonl --split fit --split-salt qwen36-belt-2026-11-27-v1 \
+  --manifest $B/pool/manifest.jsonl --split $SPLIT --split-salt qwen36-belt-2026-11-27-v1 \
   --model Qwen/Qwen3.6-35B-A3B-FP8 --revision c653bba46dfa06e9658dcc0b0dc87fe4685f14a2 \
   --model-path $SNAP --prompt-contract qwen3.6-35b-a3b-fp8-native-thinking-v1 \
   --chains 4 --max-chains-per-question 4 --budget 16384 --block-cap 128 \

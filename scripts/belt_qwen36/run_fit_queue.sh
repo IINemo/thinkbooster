@@ -1,8 +1,9 @@
 #!/bin/bash
 # ./run_fit_queue.sh <gpu> <shard> [<shard> ...]
-# Run the listed fit shards on one GPU, in turn. SHARD_COUNT (default 64) is
-# the number of shards the fit split is cut into; shard N of that cut lives in
-# fit<count>/shard<N>, logs in logs/fit<count>/. single_cot_probe keeps a whole
+# Run the listed shards on one GPU, in turn. BELT_SPLIT (default fit) is the
+# pool split and SHARD_COUNT (default 64) the number of shards it is cut into;
+# shard N of that cut lives in <split><count>/shard<N>, logs in
+# logs/<split><count>/. single_cot_probe keeps a whole
 # shard in memory and writes it only at the end, so smaller shards bound what a
 # crash or kill loses (64 shards: about 270 chains, 1 to 1.4 h each).
 # A shard counts as finished once its summary.json exists: single_cot_probe
@@ -12,7 +13,8 @@
 # this GPU) to exit.
 cd /mnt/data/users/vlad.smirnov/belt_qwen36/full
 count=${SHARD_COUNT:-64}
-dir=fit$count
+split=${BELT_SPLIT:-fit}
+dir=$split$count
 mkdir -p $dir logs/$dir
 gpu=$1
 shift
@@ -22,7 +24,7 @@ fi
 for s in "$@"; do
   if [ -s $dir/shard$s/summary.json ]; then echo "shard $s/$count done, skipping"; continue; fi
   # One shard per directory: refuse to start one that another queue is running.
-  if pgrep -u "$USER" -f "work-shard-index $s --work-shard-count $count " > /dev/null; then
+  if pgrep -u "$USER" -f "split $split .*work-shard-index $s --work-shard-count $count " > /dev/null; then
     echo "shard $s/$count is already running elsewhere on this host, skipping"; continue
   fi
   rm -rf $dir/shard$s
