@@ -182,6 +182,151 @@ for the supervisor version. Changes:
   such as `\frac{1`, which BELT's strict integer Now label counts as wrong.
   Length-capped chains are not repetition loops (repeated 20-grams in the
   last 3k tokens: median 1.5%, none above 50%).
+- Restart, 2026-11-28 12:50. The four uncapped 16-way shards (0, 1, 6, 7)
+  had run 16 to 17 h at 100% GPU without writing anything: `single_cot_probe`
+  holds a whole shard in memory and writes `chains.jsonl` and `summary.json`
+  only after generation, probes and fallback. A cost model from the smoke
+  chains (about 240k re-prefill tokens per chain) gave 8.5 to 10.5 h, so they
+  were thrashing, with no way to see how far along (no progress log; ptrace
+  is restricted, so no py-spy). They were stopped, losing about 66 GPU-hours.
+- The fit split is now cut into 64 shards (`SHARD_COUNT=64`, about 270
+  chains each, capped at 32 in flight; output `full/fit64/shard<N>`, logs
+  `full/logs/fit64/`), so a crash loses at most one shard. Chain seeds key on
+  (qkey, rep), not the shard, so the chains are the same as in any other cut.
+  The v1 repair scripts are obsolete: every shard runs on BELT_v2.
+- Artem-3 was lost on the restart: another user started two jobs (11 GB each)
+  on both of its GPUs minutes after they were freed, and vLLM's start-up
+  check (0.92 of 47.4 GiB) failed. All 64 shards run on Artem-8's two GPUs.
+- Measured on Artem-8 with the 32-chain cap: about 56 s per chain per GPU
+  (about 175 tokens/s), 4.3 h per 280-chain shard, about 5.5 days for the fit
+  split. `nvidia-smi dmon` showed 100% SM against about 45% memory bandwidth
+  at the 285 W cap (1.3 GHz): the GPUs were re-reading context, not decoding.
+  Cause: with the always-continue policy, BELT's `draw_steps` still sends a
+  new request at every block end and every 128 tokens (`--block-cap`), each
+  with the whole context, only to record where blocks end.
+- Patch edit 9 (`BELT_ONE_REQUEST_CHAINS=1`, tree `BELT_v3` = v2 + edit 9,
+  commit dff7185): each chain is one vLLM request, stopped once thinking has
+  closed and the next block has ended; its tokens are then replayed through
+  `draw_steps`, so block ends, query points and results are what BELT's loop
+  records for those tokens. Prompts are token ids, so the sampling
+  distribution is unchanged; only the per-request seeds differ. A chain
+  whose replay needs tokens past the recorded end falls back to BELT's loop.
+  `check_one_request.py` on the 48 smoke chains: tokens, block ends, query
+  points, outcome and answer identical for all 48, no fallback; the replay
+  costs about 0.15 s of CPU per chain. vLLM runs at most 32 sequences
+  (`--max-num-seqs`).
+- 64-way shards 0 and 1 finish on BELT's loop (BELT_v2); shards 2 to 63 run
+  on BELT_v3, queued behind them on Artem-8. Record the generation mode per
+  shard when merging (the `one_request` line in each shard log).
+- Shards 0 and 1 wrote complete outputs at 17:23 and 17:34, then hung on exit:
+  vLLM's engine process kept the interpreter alive on idle GPUs for 40+
+  minutes, which also held the v3 queues waiting behind them. Their outputs
+  are complete (`summary.json` is written last), so the processes were killed.
+  `run_fit_shard.sh` now runs the probe in its own process group and kills
+  that group 5 minutes after `summary.json` appears, reporting `EXIT=0`.
+- Measured on GPU (shard 3, 247 chains, RTX 5880 Ada): one request per chain
+  decodes 915 tokens/s per GPU against about 175 for BELT's loop (5.2×);
+  49 min of generation for 2,685,399 tokens (10.9k per chain), no chain fell
+  back to the block loop, replay took 27 s of CPU. A shard now takes about
+  57 min in all, so the fit split lands around 2026-11-30 00:00–03:00.
+- Every one-request shard (2 to 5) hung on vLLM shutdown and was killed by
+  the watchdog, so its grace period was paid on every shard. Cut from 5 min
+  to 1 min (commit aecf932), from shards 8 and 9 on. Shards 2–5 ran at
+  900–916 tokens/s, none fell back to the block loop, 55–65 min per shard.
+- Third GPU (2026-11-28 22:30): a survey found Artem-1 GPU1 free (Artem-2, 3,
+  4 and 7 carry ivan.rodkin's jobs with ~38 GB free per GPU, too little for
+  the 36 GB model plus cache; Artem-5's driver is down; Artem-6 and 9 are off
+  under the VM cap). The model was downloaded there and BELT_v3 copied from
+  Artem-8 (same tree hash). Remaining shards re-split:
+  `launch_fit64_a8.sh` (Artem-8 GPU0 even 12–46, GPU1 odd 13–45, each behind
+  the shard already running) and `launch_fit64_a1.sh` (Artem-1 GPU1, 47–63,
+  with `VLLM_USE_FLASHINFER_SAMPLER=0` as on Artem-8). Artem-1's shards write
+  to its own `full/fit64/`; copy them to Artem-8 before merging. Artem-1
+  GPU0 shows 100% utilisation at 100 W with only Xorg on it, compute mode
+  Default, and refuses new CUDA contexts ("busy or unavailable"): a wedged
+  GPU that needs a reset by an admin, so it stays out of the queue.
+- Killed on Artem-1: a `forced_answers.py --regrade` job from 2026-11-27 14:46
+  that had run 31 h at 100% of one core. It ran on 3e63ba3, before grading got
+  its time limit (b2addba, 15:05), and hung on one answer; the regrade was
+  redone after the fix (both `forced.jsonl` carry `grading_timeout`, minerva
+  written 15:06). Had it finished, it would have overwritten those files with
+  the old grader's output.
+- 2026-11-29 09:50: 42 of 64 fit shards done (11,258 chains), all one-request
+  shards at 897–919 tokens/s with no fallback, Artem-1 matching Artem-8.
+  `run_fit_shard.sh` and `run_fit_queue.sh` now take the split from
+  `BELT_SPLIT` (default fit; outputs in `<split><count>/`), and each GPU goes
+  straight from its last fit shard to its share of the select split (16-way
+  cut, 1,031 questions × 4 = 4,124 chains): `launch_tail_a8.sh`,
+  `launch_tail_a1.sh`. Fit shard 46 moved to Artem-1 so the three GPUs end
+  together; fit due about 17:00, select about 22:30.
+
+- 2026-11-29 22:12: generation complete. Fit 64/64 shards, 17,180 chains
+  (46 shards on Artem-8, 18 on Artem-1); select 16/16, 4,124 chains. 62 fit
+  shards ran one request per chain (897–919 tokens/s, no fallback to the block
+  loop); fit shards 0 and 1 ran BELT's block loop.
+
+### Data audit of the full banks (2026-11-30)
+
+`audit_chains.py` and a label pass over all 21,304 chains.
+
+- Structure is clean: every question has its 4 chains, no duplicates, gold
+  matches the manifest, probes sit on recorded 4th-block ends. 4 chains have a
+  block count off by more than one (dropped by nothing; negligible). 922 fit
+  chains are too short for a probe (under 4 blocks) and are not trainable.
+- Generation mode and host do not move the data: End correct 30.7–31.0%, cap
+  rate 44.9–45.4%, mean 10.7k–11.0k thinking tokens across Artem-8 one-request,
+  Artem-8 block loop and Artem-1.
+- Capped chains are mostly real reasoning: 309 of 7,775 (4%) have a tail that
+  is more than half repeated 20-grams.
+- Forced answers parse 91–93% of the time up to block 112 and 76% in the last
+  16 blocks; Now accuracy rises from 53% (blocks 0–15) to 85% (48–79).
+- 80 fit questions (1.9%) have every parsed answer agree on a value that is
+  not gold, so their gold may be wrong. Kept, as BELT keeps them.
+- **The End label is dominated by the budget, not by correctness.** How fit
+  chains end: closed with an answer 34% (90% of those right), closed without a
+  parseable answer 21%, length-capped at 16,384 tokens 45%. BELT's fallback
+  answers the second group (their last parseable forced answer is right 90% of
+  the time), but never answers capped chains, so End = wrong for all 7,439
+  capped chains without an answer, although their last parseable forced answer
+  is right 79% of the time. ThinkBooster's `StrategyBELT` forces an answer at
+  its limit, so recipe labels would teach End = "will this chain run out of
+  budget" and a policy fitted on them would stop too early for ThinkBooster.
+  Estimated on select with each chain's last forced answer standing in for the
+  real answers: End positive rate at block ends 23% raw, ~43% recipe, ~83%
+  with an answer forced at the cap; Same masked 76%, 54%, 6%.
+
+### Training prep (2026-11-30)
+
+Scripts in `scripts/belt_qwen36/`; `run_prep.sh` runs them on Artem-8 in
+stages (`merge`, `answers-a`/`answers-b` on two GPUs, `banks`, `sweep`).
+
+- `merge_shards.py`: one chains file per split, refusing a missing shard, a
+  duplicate chain, a short question or a gold mismatch; records each shard's
+  host, sha256 and generation mode.
+- `cap_rescue.py`: BELT's natural fallback with its selection widened to
+  capped chains without an answer (request builder, 32-token limit, stop at
+  `}`, grader and seed key unchanged; `natural_boxed_prompt` appends
+  `</think>\n\n\boxed{` to a chain that never closed thinking).
+- `build_banks.py`: `<split>_recipe.jsonl` (BELT's `derive_row`, identical to
+  `belt_fallback_bank`) and `<split>_capforced.jsonl` (plus the answer forced
+  at the cap, flagged `cap_forced`). The probe can be trained on either.
+- `label_report.py`: label rates from BELT's own `targets.labels`.
+- `layer_sweep.py`: one-token linear probes on layers 8–24 over the trainer's
+  320 validation questions, features from the trainer's own provider at the
+  trainer's index (`end_feature_index`, row `prompt_len + e - 2`), scored on
+  both label sets.
+- `train_probe.sh`: BELT's OLMo reader recipe (scalar_mix, one layer, 768-d,
+  2 layers, 8 heads, q/v/r/stability at 0.25, 3 epochs, 1 chain per step),
+  `--hs-chunk-size 0`, a checkpoint every 30 min with `--epoch-order
+  canonical` and `--resume`, optional TF32 (`BELT_TF32=1`) and a benchmark
+  mode (`BELT_BENCH_STEPS`).
+- Codex is still unavailable on this login; an independent review agent read
+  the scripts against BELT 700948b and found three crashes, all fixed before
+  the first run: BELT's request builder skips non-`natural` rows (cap rescue
+  now relabels its selected rows), the sweep read one token too late and past
+  the end on the last block, and `--stop-after-step` only fires at a timed
+  checkpoint (the benchmark now checkpoints every step).
+- Artem-1's shards were copied to Artem-8 `full_a1/` (sha256 checked).
 
 ## Frontier chart redrawn (2026-11-27)
 
@@ -192,6 +337,74 @@ the left) against accuracy change in points (0 at the top), so higher is
 better at every saving; x runs to 40% (the table's last column) unless the
 threshold point is further out. A hover or tap readout lists all four rules
 at one saving and bolds the best; a "How to read it" paragraph sits above.
+
+The fixed token cap got a step-by-step explainer under the line cards: one
+absolute N for every problem (not a share of each run), stop at the first
+decision point with at least N reasoning tokens and grade the forced answer
+there, untouched runs keep their own answer, then average. An N slider
+replays this exactly over all runs (`capReplay` matches the exported "Fixed
+cap" curve at every point, to rounding), draws 40 runs from shortest to
+longest cut at N, and marks that N with ■ on the chart above. Default N =
+3,500: on MATH-500, 131 of 500 runs are cut, 34% of tokens saved, 82.2%
+against 88.8%.
+
+The main chart now labels N along the token-cap line (○ at N = 3,000 to
+6,000, ■ at the explainer's N) and the hover readout gives the cap's N at
+each saving, since a reader asked which N each point is.
+
+The cap explainer now shows its arithmetic, after a reader asked where the
+3,148 came from: a table of runs, summed reasoning tokens and right answers
+for untouched runs, cut runs, all runs and per problem, thinking to the end
+against with the cap, plus the two divisions behind "% saved" and the
+right-answer count (natural − lost + gained). The picture marks both
+per-problem averages as dotted lines next to the cap.
+
+## Prose rewrite (2026-11-27)
+
+Rewrote the page's text as connected explanation instead of a run of facts:
+the header says what problem BELT solves before naming its parts, each
+section opens with why it is there and how it follows from the last, the
+"why the cap wins" box is one argument, and the generated story captions,
+price notes, readouts and cap arithmetic were reworded the same way. No
+number changed (checked by comparing every literal number before and
+after).
+
+A "Main conclusions" box replaces the one-paragraph bottom line under the
+header: seven numbered findings (reproduces the paper; live 17% fewer tokens
+for 2.4 points; best rule at moderate savings; token cap as good beyond
+~30%; BELT + cap best on held-out halves; small gains on Minerva; deploys
+today, HF backend still faster), each linked to the section that shows it.
+
+Contents block under the citations: the ten sections plus the cap explainer,
+the "why the cap wins" box and the live check, with smooth scrolling (off
+under reduced motion) and a floating "↑ Contents" link that appears once
+the list is scrolled away.
+
+## K2-Horizon section (2026-11-28)
+
+The page gained a section on K2-Horizon-MoVA-36B-A4B, summarising Jingwei
+Ni's BELT study on branch `exp/k2-horizon-belt` of the private repository
+`smirnovlad/llm-reasoning-rl-with-uhead` (README and
+`docs/superpowers/reports/2026-10-30-k2h-infra-smokes.md`, results of
+2026-11-03). Every number is copied from his README; nothing was rerun.
+
+- Contents: setup (probe at layer 24 of 48, run banks, baselines cap, TC,
+  ROM, DEER, CoDE-Stop), the deployed K2 test maths table (about 200
+  calibration questions, 20 splits: BELT-B 49.5% saved at −0.82 points,
+  +5.2 points over TC, +17.2 over the cap), saving at 1 point on honest and
+  oracle hulls for all four sets, where BELT does not win (easy maths ties
+  DEER, code ties the cap), ALFWorld, and a comparison with the Qwen3-1.7B
+  results above. Conclusion 8 and the lede say which results are his.
+- His two Matplotlib Pareto figures are served from `k2h/` on a fixed light
+  plate (`--plate`) in both themes. Their DOCTYPE line was removed, because
+  the artifact host refuses XML files with DTD declarations.
+- Published as a new artifact, https://claude.ai/artifact/32XX4NkuUHTt9B3R4Dn4DH,
+  because the earlier URL belongs to another Claude account and cannot be
+  updated from this one.
+- Still to do: our own per-run K2 analysis (belief timelines, the cap
+  replay, BELT + cap on held-out halves). It needs his stop banks
+  (`bank.<split>.aug.jsonl` under `/iopsstor/scratch/cscs/jni/k2h/stop_eval/`
+  on Clariden, project aa013), which our CSCS account cannot read yet.
 
 ## Open items
 
