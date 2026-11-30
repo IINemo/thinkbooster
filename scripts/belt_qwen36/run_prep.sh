@@ -35,17 +35,41 @@ ROOTS=($B/full $B/full_*)
 shopt -u nullglob
 
 # <tool: fallback|rescue> <chains> <bank name> <out dir>
+# vLLM's engine process keeps the interpreter alive after the output is
+# written (the fit fallback sat 2 h on idle GPUs, as generation shards did),
+# so the tool runs in its own process group and is killed 60 s after its
+# .sha256 marker, which BELT writes last.
 answer() {
-  local tool=$1 chains=$2 name=$3 out=$4
+  local tool=$1 chains=$2 name=$3 out=$4 marker cmd
   local args=(--chains "$chains" --manifest $B/pool/manifest.jsonl --bank-name "$name"
               $MODEL_ARGS --prompt-contract qwen36 --seed 0 --max-forced-tokens 32
               --max-model-len 20480 --gpu-mem-util 0.92 --out-dir "$out")
+  local log=$P/logs/$(basename $(dirname $out))_$(basename $out).log
   cd $BELT_DIR
   if [ "$tool" = fallback ]; then
-    PYTHONPATH=$BELT_DIR $PY -m rl_controller.scripts.belt_natural_fallback "${args[@]}"
+    marker=$out/natural_fallback.jsonl.sha256
+    cmd=(-m rl_controller.scripts.belt_natural_fallback)
   else
-    PYTHONPATH=$BELT_DIR $PY $S/cap_rescue.py "${args[@]}"
-  fi 2>&1 | tee -a $P/logs/$(basename $out)_$(basename $(dirname $out)).log
+    marker=$out/cap_rescue.jsonl.sha256
+    cmd=($S/cap_rescue.py)
+  fi
+  [ -s "$marker" ] && { echo "skip $out (complete)"; return 0; }
+  PYTHONPATH=$BELT_DIR setsid $PY "${cmd[@]}" "${args[@]}" >> "$log" 2>&1 &
+  local pid=$!
+  while kill -0 $pid 2>/dev/null; do
+    if [ -s "$marker" ]; then
+      for _ in $(seq 6); do kill -0 $pid 2>/dev/null || break; sleep 10; done
+      if kill -0 $pid 2>/dev/null; then
+        echo "$out written, process still alive after 1 min: killing it"
+        kill -- -$pid; sleep 15; kill -9 -- -$pid 2>/dev/null || true
+      fi
+      break
+    fi
+    sleep 20
+  done
+  wait $pid || true
+  [ -s "$marker" ] || { echo "$out did not complete, see $log"; return 1; }
+  echo "done $out"
 }
 
 case $STAGE in
