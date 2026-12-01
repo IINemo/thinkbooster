@@ -1,0 +1,79 @@
+# @package _global_
+# BELT on Qwen3.6-35B-A3B-FP8 (MATH-500): our probe (capforced labels, layer 24,
+# seed 0, BELT's OLMo reader recipe), the training protocol: a stop decision
+# every fourth blank-line block from block 4 to block 128, about 16k thinking
+# tokens, BELT's sampler (T 0.6, top-p 0.95, top-k 20) and the training prompt.
+# vLLM generates on GPU 0; the truncated bf16 backbone and the reader score on
+# GPU 1. Set BELT_QWEN36_CHECKPOINT (s1_best.pt) and BELT_QWEN36_SNAPSHOT (the
+# model snapshot directory, ending in the pinned revision), and pass the
+# stopping policy with strategy.policy_path=...; a policy with a huge threshold
+# gives natural completion with beliefs logged at every decision point.
+defaults:
+  - /config
+  - /model/vllm_qwen3
+  - /generation/default
+  - /system/default
+  - /strategy/belt
+  - /scorer/belt
+  - /evaluation/default
+  - _self_
+
+run_name: belt_qwen36_math500_seed${system.seed}_${now:%H-%M-%S}
+verbose: true
+report_to: null
+
+model:
+  type: vllm
+  model_path: Qwen/Qwen3.6-35B-A3B-FP8
+  model_short_name: qwen3_6_35b_a3b
+  revision: c653bba46dfa06e9658dcc0b0dc87fe4685f14a2
+  gpu_memory_utilization: 0.92
+  tensor_parallel_size: 1
+  enable_prefix_caching: true
+  # Thinking stops when fewer than max_step_tokens + 512 tokens remain, so
+  # 18432 leaves about 16.5k thinking tokens after the prompt, as in training.
+  max_context_budget: 18432
+  disable_thinking_mode: false
+
+strategy:
+  min_steps: 4
+  query_stride: 4
+  max_blocks: 128
+  stop_token_ids: [248046, 248044]
+  # BELT_v3's Qwen3.6 block stops: "\n\n" plus indented blank lines.
+  block_stop_strings: ["\n\n", "\n \n", "\n  \n", "\n   \n", "\n    \n", "\n     \n", "\n      \n", "\n       \n", "\n        \n", "\n         \n", "\n          \n", "\n           \n", "\n            \n", "\n             \n", "\n              \n", "\n               \n", "\n                \n", "\n\t\n"]
+
+scorer:
+  checkpoint_path: ${oc.env:BELT_QWEN36_CHECKPOINT}
+  model_path: ${oc.env:BELT_QWEN36_SNAPSHOT}
+  device: cuda:1
+  backbone_device: cuda:1
+  hs_chunk_size: 0
+
+generation:
+  max_new_tokens: 2048
+  temperature: 0.6
+  top_p: 0.95
+  top_k: 20
+  batch_size: 1
+  max_length: 18432
+  checkpoint_batch_size: 32
+
+evaluation:
+  evaluators: [exact_match]
+  batch_evaluators: []
+
+dataset:
+  dataset_path: HuggingFaceH4/MATH-500
+  dataset_config: null
+  dataset_split: test
+  subset: null
+  offset: 0
+  question_field: problem
+  answer_field: answer
+  answer_format: numeric
+  data_name: math500
+  system_prompt: ""
+  # The probe's training prompt (scripts/belt_qwen36/qwen36_contract.py).
+  prompt_template: "Answer the following question. Enclose your answer in <answer></answer>.\n<Question>: {question}"
+  prompt_file: null

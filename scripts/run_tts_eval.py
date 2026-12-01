@@ -507,6 +507,9 @@ def create_scorer(config):
             cache_dir=config.scorer.get("cache_dir"),
             hs_chunk_size=config.scorer.get("hs_chunk_size", 8192),
             target=config.scorer.get("target", "q"),
+            checkpoint_path=config.scorer.get("checkpoint_path"),
+            model_path=config.scorer.get("model_path"),
+            backbone_device=config.scorer.get("backbone_device"),
         )
         if config.strategy.type == "belt":
             policy = BeltStoppingPolicy.from_file(config.strategy.policy_path)
@@ -1435,6 +1438,7 @@ def create_tts_strategy(
             min_steps=config.strategy.get("min_steps", 2),
             query_stride=config.strategy.get("query_stride", 1),
             max_blocks=config.strategy.get("max_blocks", 128),
+            block_stop_strings=config.strategy.get("block_stop_strings"),
         )
     elif config.strategy.type == "extended_thinking":
         eos_patterns = getattr(config.strategy, "detector_eos_patterns", None)

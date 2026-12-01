@@ -34,8 +34,9 @@ def extract_answer(text: str, answer_format: str = "auto") -> str:
         default_answer = _extract_default_answer(text)
         if default_answer:
             return default_answer
-        # Fall back to boxed format
-        answer = _extract_boxed_answer(text)
+        # Fall back to boxed format, then to <answer></answer> tags (the
+        # prompt BELT's OLMo-3 and Qwen3.6 probes were trained with)
+        answer = _extract_boxed_answer(text) or _extract_tagged_answer(text)
     elif answer_format == "default":
         answer = _extract_default_answer(text)
     else:
@@ -60,6 +61,20 @@ def _extract_default_answer(text: str) -> str:
         return answer
 
     return ""
+
+
+_ANSWER_TAG = re.compile(r"<answer>(.*?)</answer>", re.DOTALL | re.IGNORECASE)
+
+
+def _extract_tagged_answer(text: str) -> str:
+    """Extract the last complete <answer>...</answer> span, if any."""
+    matches = _ANSWER_TAG.findall(text)
+    if not matches:
+        return ""
+    answer = matches[-1].strip()
+    if answer.startswith("$") and answer.endswith("$") and len(answer) > 1:
+        answer = answer.strip("$").strip()
+    return answer
 
 
 def _clean_boxed_from_answer(answer: str) -> str:

@@ -4,6 +4,7 @@ import inspect
 
 from thinkbooster.belt import BeltStoppingPolicy
 from thinkbooster.belt.blocks import (
+    BLOCK_SEPARATOR,
     BLOCK_STOP_STRING,
     CLOSE_TAG,
     block_count,
@@ -80,6 +81,7 @@ class StrategyBELT(StrategyBase):
         min_steps=2,
         query_stride=1,
         max_blocks=128,
+        block_stop_strings=None,
     ):
         if step_generator is None or not hasattr(scorer, "score_prefix"):
             raise ValueError("BELT requires a step generator and a BELT prefix scorer")
@@ -139,6 +141,15 @@ class StrategyBELT(StrategyBase):
         self.min_steps = min_steps
         self.query_stride = query_stride
         self.max_blocks = max_blocks
+        # Every stop string must be a blank line BLOCK_SEPARATOR counts as a
+        # block end. Qwen3.6 writes some paragraph breaks as indented blank
+        # lines ("\n    \n"); with "\n\n" alone those blocks merge into
+        # the next step and their decisions are skipped (BELT_v2's fix).
+        stops = list(block_stop_strings or [BLOCK_STOP_STRING])
+        for stop in stops:
+            if not isinstance(stop, str) or not BLOCK_SEPARATOR.fullmatch(stop):
+                raise ValueError(f"BELT block stop {stop!r} is not a blank line")
+        self.block_stop_strings = stops
         self.thinking_mode = thinking_mode
 
     def generate_trajectories_batch(
@@ -231,7 +242,7 @@ class StrategyBELT(StrategyBase):
                 candidates_per_step=1,
                 compute_uncertainty=False,
                 sample_ids=[sample_indices[i] for i in active],
-                stop_tokens_override=[BLOCK_STOP_STRING, CLOSE_TAG],
+                stop_tokens_override=[*self.block_stop_strings, CLOSE_TAG],
                 include_stop_str_in_output=True,
                 truncate_at_sentence=False,
             )

@@ -27,6 +27,9 @@ class StepScorerBELT(StepScorerBase):
         feature_provider=None,
         tokenizer=None,
         base_config=None,
+        checkpoint_path=None,
+        model_path=None,
+        backbone_device=None,
     ):
         super().__init__(name="belt")
         if target not in ("q", "v", "r", "stability"):
@@ -34,6 +37,20 @@ class StepScorerBELT(StepScorerBase):
         self.target = target
         self._runtime = runtime
         self._load_lock = threading.Lock()
+        # A local single_cot_train checkpoint (multilayer reader, e.g. the
+        # Qwen3.6 probe) replaces the pinned Qwen3-1.7B package.
+        self._local_options = None
+        if checkpoint_path is not None:
+            if feature_provider is not None:
+                raise ValueError("A local BELT checkpoint uses the HF backend only")
+            self._local_options = dict(
+                checkpoint_path=checkpoint_path,
+                model_path=model_path,
+                device=device,
+                backbone_device=backbone_device,
+                cache_dir=cache_dir,
+                hs_chunk_size=hs_chunk_size,
+            )
         self._runtime_options = dict(
             checkpoint_repo=checkpoint_repo,
             seed=seed,
@@ -77,6 +94,10 @@ class StepScorerBELT(StepScorerBase):
     def checkpoint_sha256(self):
         if self._runtime is not None:
             return self._runtime.checkpoint_sha256
+        if self._local_options is not None:
+            from thinkbooster.belt.runtime import _file_sha256
+
+            return _file_sha256(self._local_options["checkpoint_path"])
         _, record = checkpoint_manifest(
             self._runtime_options["checkpoint_repo"],
             self._runtime_options["seed"],
@@ -88,7 +109,14 @@ class StepScorerBELT(StepScorerBase):
     def runtime(self):
         with self._load_lock:
             if self._runtime is None:
-                self._runtime = BeltRuntime.from_pretrained(**self._runtime_options)
+                if self._local_options is not None:
+                    self._runtime = BeltRuntime.from_local_checkpoint(
+                        **self._local_options
+                    )
+                else:
+                    self._runtime = BeltRuntime.from_pretrained(
+                        **self._runtime_options
+                    )
             return self._runtime
 
     def score_prefix(self, chat, trajectory):

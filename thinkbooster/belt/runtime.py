@@ -267,6 +267,109 @@ class BeltRuntime:
             },
         )
 
+    @classmethod
+    def from_local_checkpoint(
+        cls,
+        checkpoint_path,
+        model_path=None,
+        device="cuda:0",
+        backbone_device=None,
+        cache_dir=None,
+        hs_chunk_size=0,
+        head_batch_tokens=32768,
+    ):
+        """Load a probe trained with BELT's ``single_cot_train`` (multilayer reader).
+
+        The checkpoint (``s1_best.pt``) names its backbone, revision and dtype
+        and carries the reader configuration, reader weights and readout; the
+        backbone and reader are built by BELT's own ``multilayer_runtime``, as
+        the trainer built them, so scores match the trainer's evaluation. Put
+        the BELT tree that trained the probe on ``PYTHONPATH`` (for the
+        Qwen3.6 probe, ``scripts/source_variants/olmo_belt`` of the patched
+        checkout). ``backbone_device`` places the truncated backbone on its own
+        GPU; the reader stays on ``device``.
+        """
+        import os
+
+        _, HeadStateFn = require_native_reader()
+        import torch
+        from rl_controller.multilayer_runtime import load_runtime
+
+        checkpoint_path = Path(checkpoint_path)
+        payload = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        if (
+            tuple(payload.get("targets", ())) != TARGETS
+            or payload.get("head_mode", "targets") != "targets"
+        ):
+            raise ValueError("Expected a four-target BELT checkpoint")
+        if not isinstance(payload.get("uhead_config"), dict) or not isinstance(
+            payload.get("backbone"), dict
+        ):
+            raise ValueError("Checkpoint lacks multilayer reader or backbone metadata")
+        backbone = payload["backbone"]
+        args = SimpleNamespace(
+            model=backbone["model"],
+            model_path=model_path,
+            revision=backbone["revision"],
+            dtype=backbone["dtype"],
+            hf_cache=cache_dir,
+            hs_chunk_size=hs_chunk_size,
+            attention=None,
+            feature_cache_dir=None,
+        )
+        previous = os.environ.get("QWEN36_BACKBONE_DEVICE")
+        if backbone_device is not None:
+            os.environ["QWEN36_BACKBONE_DEVICE"] = str(backbone_device)
+        try:
+            tokenizer, provider, head, frozen, _ = load_runtime(
+                args,
+                torch.device(device),
+                saved_config=payload["uhead_config"],
+                saved_backbone=backbone,
+            )
+        finally:
+            if backbone_device is not None:
+                if previous is None:
+                    os.environ.pop("QWEN36_BACKBONE_DEVICE", None)
+                else:
+                    os.environ["QWEN36_BACKBONE_DEVICE"] = previous
+        head.load_state_dict(payload["head"], strict=True)
+        frozen.load_state_dict(payload["head"], strict=True)
+        head.eval()
+        frozen.eval()
+        state_fn = HeadStateFn(
+            provider=provider,
+            head=head,
+            frozen=frozen,
+            device=torch.device(device),
+            raw2048=False,
+        )
+        state_fn.incremental = False
+        state_fn.always_frozen = False
+        state_fn.head_batch_tokens = head_batch_tokens
+        w = payload["readout"]["weight"]
+        if w.shape[0] != 4:
+            raise ValueError("BELT readout must contain all four targets")
+        readout = torch.nn.Linear(w.shape[1], 4).to(device).eval()
+        readout.load_state_dict(payload["readout"], strict=True)
+        return cls(
+            tokenizer,
+            state_fn,
+            readout,
+            _file_sha256(checkpoint_path),
+            {
+                "checkpoint_path": str(checkpoint_path),
+                "epoch": payload.get("epoch"),
+                "backbone": backbone["model"],
+                "backbone_revision": backbone["revision"],
+                "feature_layers": list(payload["uhead_config"].get("layers", ())),
+                "device": str(device),
+                "backbone_device": str(backbone_device or device),
+                "dtype": backbone["dtype"],
+                "scoring_backend": "hf",
+            },
+        )
+
     def score_token_ids(self, prompt_ids, completion_ids, block_ends):
         """Score a prefix with all exclusive completion-token block ends."""
         if not prompt_ids or not completion_ids:
@@ -312,6 +415,9 @@ class BeltRuntime:
         prompt_ids = self.tokenizer.apply_chat_template(
             chat, tokenize=True, add_generation_prompt=True, enable_thinking=True
         )
+        # Transformers 5 returns a BatchEncoding; list() of it gives its keys.
+        if hasattr(prompt_ids, "keys"):
+            prompt_ids = prompt_ids["input_ids"]
         pieces = []
         for step in steps:
             piece = step if isinstance(step, str) else (step.raw_text or step.text)
