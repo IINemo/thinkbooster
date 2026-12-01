@@ -33,18 +33,20 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "belt_tutorial"))
 sys.path.insert(0, str(REPO))
 
-from analyze import (  # noqa: E402
-    decisions,
-    is_correct,
-    load_forced,
-    load_run,
-    thinking_tokens,
-)
+from analyze import decisions, is_correct, load_forced, load_run  # noqa: E402
+from analyze import thinking_tokens as _step_thinking_tokens  # noqa: E402
 
 from thinkbooster.belt.policy import BeltSignal, BeltStoppingPolicy  # noqa: E402
 
 BLOCKS = (16, 32, 64, 96, 128)
 TOKEN_CAPS = (2000, 4000, 6000, 8000, 10000, 12000, 14000)
+
+
+def thinking_tokens(sample):
+    """Batch never-stop runs record thinking tokens; live runs carry steps."""
+    if "thinking_tokens" in sample:
+        return int(sample["thinking_tokens"])
+    return _step_thinking_tokens(sample)
 
 
 def load(runs):

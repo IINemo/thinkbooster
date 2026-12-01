@@ -1,0 +1,315 @@
+"""Never-stop BELT runs for Qwen3.6 in batch: generate, force answers, score once.
+
+ThinkBooster's live BELT loop sends one vLLM request per reasoning block and
+re-reads the whole prefix at every decision, with generation and scoring
+taking turns on the two GPUs. A never-stop run does not stop, so the same
+data comes out of a batch pipeline about ten times faster:
+
+1. Thinking: one request per chain (the experiment config's prompt, sampler and
+   thinking budget), stopped at </think>; the answer is then generated after
+   "</think>", forced with "\\n</think>\\n\\n" when the budget ran out, as
+   StrategyBELT does.
+2. Blocks are found in the thinking text with BELT's separator rule and mapped
+   to tokens exactly as ``BeltRuntime.score_prefix`` maps them (the text is
+   re-tokenized, a block ends after the last token starting inside it).
+   Decisions at every 4th block from 4 to 128.
+3. Forced answers at every decision: prefix + "</think>\\n\\n\\boxed{", 48
+   tokens, brace-balanced, graded with ThinkBooster's exact-match evaluator
+   (``scripts/belt_tutorial/forced_answers.py``).
+4. Beliefs at every block end from ONE pass over the chain with BELT's
+   ``HeadStateFn.forward_many`` (the reader is causal, so each end sees only
+   its prefix), as the trainer scored the chains the policies were fitted on.
+
+Writes ``results.json`` (samples with ``metadata.decisions``), ``forced.jsonl``
+and ``metrics.json`` in ``--out``, the layout ``replay_policies.py`` reads.
+
+    python never_stop_batch.py --config config/experiments/belt/qwen36/math500_qwen36.yaml \\
+        --policy policies/belt_b_qvrs_l04.json --seed 1 --out runs/math500/natural/seed1
+"""
+
+import argparse
+import bisect
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts" / "belt_tutorial"))
+
+from forced_answers import boxed_content, grade_all  # noqa: E402
+from omegaconf import OmegaConf  # noqa: E402
+
+from thinkbooster.belt.blocks import block_end_offsets  # noqa: E402
+from thinkbooster.belt.policy import TARGETS, BeltSignal, BeltStoppingPolicy  # noqa: E402
+from thinkbooster.belt.runtime import BeltRuntime  # noqa: E402
+from thinkbooster.utils.answer_extraction import extract_answer  # noqa: E402
+
+THINK_CLOSE = "</think>"
+FORCE_SUFFIX = "</think>\n\n\\boxed{"
+
+
+def log(**kw):
+    print(json.dumps({"t": time.strftime("%H:%M:%S"), **kw}), flush=True)
+
+
+def load_questions(cfg, limit):
+    from datasets import load_dataset
+
+    d = cfg.dataset
+    ds = load_dataset(d.dataset_path, d.dataset_config, split=d.dataset_split)
+    rows = [
+        {"index": i, "question": r[d.question_field], "gold": str(r[d.answer_field])}
+        for i, r in enumerate(ds)
+    ]
+    return rows[:limit] if limit else rows
+
+
+def block_token_ends(tokenizer, text):
+    """Token ends of every block end in text, as BeltRuntime.score_prefix finds them.
+
+    Only ends closed by a separator count; the trailing unfinished block (the
+    text after the last separator) is not a decision point.
+    """
+    enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    ids = list(enc["input_ids"])
+    starts = [s for s, _ in enc["offset_mapping"]]
+    ends = []
+    for cut in block_end_offsets(text):
+        end = bisect.bisect_left(starts, cut)
+        if end > (ends[-1] if ends else 0):
+            ends.append(end)
+    return ids, ends
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--policy", required=True)
+    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--thinking-budget", type=int, default=16384)
+    ap.add_argument("--answer-tokens", type=int, default=2048)
+    ap.add_argument("--max-num-seqs", type=int, default=48)
+    ap.add_argument("--gpu-memory-utilization", type=float, default=0.92)
+    args = ap.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    cfg = OmegaConf.load(args.config)
+    stride, first, last = (
+        int(cfg.strategy.query_stride),
+        int(cfg.strategy.min_steps),
+        int(cfg.strategy.max_blocks),
+    )
+    rows = load_questions(cfg, args.limit)
+    log(stage="questions", n=len(rows), dataset=cfg.dataset.data_name)
+
+    os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    from vllm import LLM, SamplingParams
+    from vllm.inputs import TokensPrompt
+
+    llm = LLM(
+        model=cfg.model.model_path,
+        revision=cfg.model.revision,
+        gpu_memory_utilization=args.gpu_memory_utilization,
+        max_model_len=args.thinking_budget + 2048 + args.answer_tokens,
+        enable_prefix_caching=True,
+        max_num_seqs=args.max_num_seqs,
+        seed=args.seed,
+        limit_mm_per_prompt={"image": 0, "video": 0},
+    )
+    tok = llm.get_tokenizer()
+    close_id = tok.convert_tokens_to_ids(THINK_CLOSE)
+    sampler = dict(temperature=0.6, top_p=0.95, top_k=20)
+
+    for r in rows:
+        chat = [
+            {"role": "user", "content": cfg.dataset.prompt_template.format(question=r["question"])}
+        ]
+        ids = tok.apply_chat_template(
+            chat, tokenize=True, add_generation_prompt=True, enable_thinking=True
+        )
+        r["prompt_ids"] = list(ids["input_ids"] if hasattr(ids, "keys") else ids)
+
+    # 1. Thinking, one request per chain.
+    t0 = time.time()
+    outs = llm.generate(
+        [TokensPrompt(prompt_token_ids=r["prompt_ids"]) for r in rows],
+        [
+            SamplingParams(
+                **sampler,
+                max_tokens=args.thinking_budget,
+                stop_token_ids=[close_id],
+                seed=args.seed * 1_000_003 + r["index"],
+            )
+            for r in rows
+        ],
+    )
+    for r, o in zip(rows, outs):
+        gen = o.outputs[0]
+        ids = [t for t in gen.token_ids if t != close_id]
+        r["thinking_text"] = tok.decode(ids)
+        r["closed"] = gen.finish_reason == "stop"
+    n_think = sum(len(tok.encode(r["thinking_text"], add_special_tokens=False)) for r in rows)
+    log(stage="thinking", seconds=round(time.time() - t0), tokens=n_think,
+        capped=sum(not r["closed"] for r in rows))
+
+    # 2. Blocks and decisions, on the re-tokenized thinking text.
+    for r in rows:
+        ids, ends = block_token_ends(tok, r["thinking_text"])
+        r["completion_ids"], r["block_ends"] = ids, ends
+        r["decisions"] = [
+            {"block": k, "end": e}
+            for k, e in enumerate(ends, start=1)
+            if first <= k <= last and k % stride == 0
+        ]
+
+    # 3. Final answers, then forced answers at every decision.
+    t0 = time.time()
+    answer_prompts = []
+    for r in rows:
+        text = r["thinking_text"]
+        tail = THINK_CLOSE + "\n\n" if r["closed"] else "\n" + THINK_CLOSE + "\n\n"
+        if not r["closed"] and text.endswith("\n\n"):
+            tail = THINK_CLOSE + "\n\n"
+        r["answer_prefix_ids"] = (
+            r["prompt_ids"] + r["completion_ids"] + tok.encode(tail, add_special_tokens=False)
+        )
+        answer_prompts.append(TokensPrompt(prompt_token_ids=r["answer_prefix_ids"]))
+    answers = llm.generate(
+        answer_prompts,
+        [
+            SamplingParams(**sampler, max_tokens=args.answer_tokens,
+                           seed=args.seed * 1_000_003 + r["index"] + 7)
+            for r in rows
+        ],
+    )
+    for r, o in zip(rows, answers):
+        r["answer_text"] = o.outputs[0].text
+        r["answer_tokens"] = len(o.outputs[0].token_ids)
+        r["extracted_answer"] = extract_answer(r["answer_text"])
+
+    suffix_ids = tok.encode(FORCE_SUFFIX, add_special_tokens=False)
+    jobs = [
+        (r, k, d)
+        for r in rows
+        for k, d in enumerate(r["decisions"])
+    ]
+    forced = llm.generate(
+        [
+            TokensPrompt(prompt_token_ids=r["prompt_ids"] + r["completion_ids"][: d["end"]] + suffix_ids)
+            for r, k, d in jobs
+        ],
+        [
+            SamplingParams(**sampler, max_tokens=48,
+                           seed=args.seed * 1_000_003 + r["index"] * 1000 + k)
+            for r, k, d in jobs
+        ],
+    )
+    forced_rows = []
+    for (r, k, d), o in zip(jobs, forced):
+        text = o.outputs[0].text
+        content = boxed_content(text)
+        closed = content is not None
+        forced_rows.append(
+            {
+                "index": r["index"],
+                "decision": k,
+                "forced_answer": (content or text).strip(),
+                "closed": closed,
+                "forced_tokens": (
+                    len(tok.encode(content + "}", add_special_tokens=False))
+                    if closed
+                    else len(o.outputs[0].token_ids)
+                ),
+            }
+        )
+    log(stage="answers", seconds=round(time.time() - t0), forced=len(forced_rows))
+
+    # Grade final and forced answers with ThinkBooster's exact match.
+    fmt, name = cfg.dataset.answer_format, cfg.dataset.data_name
+    by_index = {r["index"]: r for r in rows}
+    pairs = [(r["extracted_answer"], r["gold"]) for r in rows]
+    pairs += [(f["forced_answer"], by_index[f["index"]]["gold"]) for f in forced_rows if f["closed"]]
+    graded = grade_all(pairs, fmt, name)
+    for r in rows:
+        r["is_correct"], r["grading_timeout"] = graded[(r["extracted_answer"], r["gold"])]
+    for f in forced_rows:
+        pair = (f["forced_answer"], by_index[f["index"]]["gold"])
+        f["correct"], f["grading_timeout"] = graded[pair] if f["closed"] else (False, False)
+    (out / "forced.jsonl").write_text("".join(json.dumps(f) + "\n" for f in forced_rows))
+    log(stage="graded", accuracy=sum(r["is_correct"] for r in rows) / len(rows))
+
+    # 4. Beliefs at every block end, one pass per chain.
+    import torch
+
+    t0 = time.time()
+    runtime = BeltRuntime.from_local_checkpoint(
+        os.environ["BELT_QWEN36_CHECKPOINT"],
+        model_path=os.environ["BELT_QWEN36_SNAPSHOT"],
+        device="cuda:1",
+        backbone_device="cuda:1",
+    )
+    policy = BeltStoppingPolicy.from_file(args.policy)
+    policy.validate_checkpoint(runtime.checkpoint_sha256)
+    state_fn, readout = runtime.state_fn, runtime.readout
+    for i, r in enumerate(rows):
+        if not r["decisions"]:
+            continue
+        last_end = r["decisions"][-1]["end"]
+        ends = [e for e in r["block_ends"] if e <= last_end]
+        with torch.inference_mode():
+            o = state_fn.forward_many([(r["prompt_ids"], r["completion_ids"][:last_end], ends)])[0]
+            probs = torch.sigmoid(readout(o["reprs"].float())).tolist()
+        state_fn.clear_store()
+        position = {e: j for j, e in enumerate(ends)}
+        for d in r["decisions"]:
+            beliefs = dict(zip(TARGETS, probs[position[d["end"]]]))
+            signal = BeltSignal(beliefs, (0.0,), d["end"], runtime.checkpoint_sha256)
+            d.update(prefix_tokens=d["end"], beliefs=beliefs,
+                     policy_logit=policy.decision_logit(signal), threshold=policy.threshold)
+        if i % 50 == 0:
+            log(stage="scoring", done=i, of=len(rows), seconds=round(time.time() - t0))
+    log(stage="scored", seconds=round(time.time() - t0))
+
+    samples = []
+    for r in rows:
+        samples.append(
+            {
+                "index": r["index"],
+                "question": r["question"],
+                "gold_answer": r["gold"],
+                "extracted_answer": r["extracted_answer"],
+                "answer_step": r["answer_text"],
+                "is_correct": bool(r["is_correct"]),
+                "grading_timeout": r["grading_timeout"],
+                "thinking_closed": r["closed"],
+                "thinking_tokens": len(r["completion_ids"]),
+                "token_stats": {"output_tokens": len(r["completion_ids"]) + r["answer_tokens"]},
+                "trajectory": r["thinking_text"],
+                "block_ends": r["block_ends"],
+                "metadata": {"strategy": "belt_never_stop_batch", "decisions": r["decisions"],
+                             "checkpoint_sha256": runtime.checkpoint_sha256},
+            }
+        )
+    (out / "results.json").write_text(json.dumps(samples))
+    n = len(samples)
+    metrics = {
+        "n": n,
+        "accuracy": sum(s["is_correct"] for s in samples) / n,
+        "mean_thinking_tokens": sum(s["thinking_tokens"] for s in samples) / n,
+        "capped": sum(not s["thinking_closed"] for s in samples),
+        "decisions": sum(len(s["metadata"]["decisions"]) for s in samples),
+        "config": args.config,
+        "seed": args.seed,
+    }
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=1))
+    log(stage="done", **metrics)
+
+
+if __name__ == "__main__":
+    main()
