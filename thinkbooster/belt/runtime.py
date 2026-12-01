@@ -70,6 +70,33 @@ def _native_reader_imports(native_root):
             sys.path[:] = previous_path
 
 
+@contextmanager
+def _native_config_classes():
+    """Resolve built-in Transformers model types to their own config classes.
+
+    vLLM registers its own config classes for some model types (Qwen3.6's
+    ``qwen3_5_moe`` among them) with ``AutoConfig``, shadowing Transformers'
+    classes in the same process; Transformers' model classes then fail on
+    them. While the BELT backbone loads, those overrides are set aside and
+    then restored. The vLLM engine core runs in its own process.
+    """
+    try:
+        from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+    except ImportError:
+        yield
+        return
+    extra = getattr(CONFIG_MAPPING, "_extra_content", None)
+    native = getattr(CONFIG_MAPPING, "_mapping", {})
+    if not isinstance(extra, dict):
+        yield
+        return
+    shadowed = {key: extra.pop(key) for key in list(extra) if key in native}
+    try:
+        yield
+    finally:
+        extra.update(shadowed)
+
+
 def _file_sha256(path):
     value = hashlib.sha256()
     with Path(path).open("rb") as stream:
@@ -321,12 +348,13 @@ class BeltRuntime:
         if backbone_device is not None:
             os.environ["QWEN36_BACKBONE_DEVICE"] = str(backbone_device)
         try:
-            tokenizer, provider, head, frozen, _ = load_runtime(
-                args,
-                torch.device(device),
-                saved_config=payload["uhead_config"],
-                saved_backbone=backbone,
-            )
+            with _native_config_classes():
+                tokenizer, provider, head, frozen, _ = load_runtime(
+                    args,
+                    torch.device(device),
+                    saved_config=payload["uhead_config"],
+                    saved_backbone=backbone,
+                )
         finally:
             if backbone_device is not None:
                 if previous is None:
