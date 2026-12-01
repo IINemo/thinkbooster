@@ -91,6 +91,13 @@ def main():
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--stage",
+        choices=("gen", "score"),
+        required=True,
+        help="gen: thinking, answers, forced answers, grading (vLLM on GPU 0); "
+        "score: beliefs (reader on GPU 0, backbone on GPU 1, as in training)",
+    )
     ap.add_argument("--thinking-budget", type=int, default=16384)
     ap.add_argument("--answer-tokens", type=int, default=2048)
     ap.add_argument("--max-num-seqs", type=int, default=48)
@@ -99,6 +106,9 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    if args.stage == "score":
+        score(args, out)
+        return
     cfg = OmegaConf.load(args.config)
     stride, first, last = (
         int(cfg.strategy.query_stride),
@@ -243,15 +253,29 @@ def main():
         f["correct"], f["grading_timeout"] = graded[pair] if f["closed"] else (False, False)
     (out / "forced.jsonl").write_text("".join(json.dumps(f) + "\n" for f in forced_rows))
     log(stage="graded", accuracy=sum(r["is_correct"] for r in rows) / len(rows))
+    keep = ("index", "question", "gold", "prompt_ids", "completion_ids", "block_ends",
+            "decisions", "thinking_text", "closed", "answer_text", "answer_tokens",
+            "extracted_answer", "is_correct", "grading_timeout")
+    (out / "rows.jsonl").write_text(
+        "".join(json.dumps({k: r[k] for k in keep}) + "\n" for r in rows)
+    )
+    log(stage="generated", rows=len(rows))
+    # vLLM's engine can keep a finished interpreter alive on exit; the
+    # outputs are written, so leave now.
+    sys.stdout.flush()
+    os._exit(0)
 
-    # 4. Beliefs at every block end, one pass per chain.
+
+def score(args, out):
+    """4. Beliefs at every block end, one pass per chain."""
     import torch
 
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
     t0 = time.time()
     runtime = BeltRuntime.from_local_checkpoint(
         os.environ["BELT_QWEN36_CHECKPOINT"],
         model_path=os.environ["BELT_QWEN36_SNAPSHOT"],
-        device="cuda:1",
+        device="cuda:0",
         backbone_device="cuda:1",
     )
     policy = BeltStoppingPolicy.from_file(args.policy)
@@ -288,6 +312,7 @@ def main():
                 "is_correct": bool(r["is_correct"]),
                 "grading_timeout": r["grading_timeout"],
                 "thinking_closed": r["closed"],
+                "answer_step_tokens": r["answer_tokens"],
                 "thinking_tokens": len(r["completion_ids"]),
                 "token_stats": {"output_tokens": len(r["completion_ids"]) + r["answer_tokens"]},
                 "trajectory": r["thinking_text"],
