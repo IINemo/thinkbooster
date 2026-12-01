@@ -63,15 +63,21 @@ def _extract_default_answer(text: str) -> str:
     return ""
 
 
-_ANSWER_TAG = re.compile(r"<answer>(.*?)</answer>", re.DOTALL | re.IGNORECASE)
-
-
 def _extract_tagged_answer(text: str) -> str:
-    """Extract the last complete <answer>...</answer> span, if any."""
-    matches = _ANSWER_TAG.findall(text)
-    if not matches:
+    """Extract the last <answer>...</answer> span, if any.
+
+    The closing tag is found first and its nearest opening tag before it, so a
+    stray "<answer>" earlier in the text (reasoning that mentions the format)
+    cannot pair with the final closing tag.
+    """
+    lower = text.lower()
+    end = lower.rfind("</answer>")
+    if end < 0:
         return ""
-    answer = matches[-1].strip()
+    start = lower.rfind("<answer>", 0, end)
+    if start < 0:
+        return ""
+    answer = text[start + len("<answer>") : end].strip()
     if answer.startswith("$") and answer.endswith("$") and len(answer) > 1:
         answer = answer.strip("$").strip()
     return answer

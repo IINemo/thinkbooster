@@ -20,6 +20,20 @@ from thinkbooster.utils.answer_extraction import extract_answer
 from .strategy_base import StrategyBase
 
 
+def _final_answer(text):
+    """The answer written after thinking closed, else one from the whole text.
+
+    Reasoning can mention or draft an answer ("put it in <answer> tags",
+    a \\boxed{} guess), so the answer phase after the last </think> is read
+    first.
+    """
+    if CLOSE_TAG in text:
+        answer = extract_answer(text.rsplit(CLOSE_TAG, 1)[1])
+        if answer:
+            return answer
+    return extract_answer(text)
+
+
 def _completion_reason(candidate):
     reason = (candidate.other_data or {}).get("completion_reason")
     return reason.value if hasattr(reason, "value") else reason
@@ -343,7 +357,7 @@ class StrategyBELT(StrategyBase):
             results.append(
                 {
                     "trajectory": text,
-                    "extracted_answer": extract_answer(text),
+                    "extracted_answer": _final_answer(text),
                     "steps": trajectory,
                     "answer_step": answer_text[i],
                     "reasoning_steps": reasoning_steps[i],
