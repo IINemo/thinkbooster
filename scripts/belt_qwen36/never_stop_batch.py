@@ -309,6 +309,31 @@ def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
         tail=len(tail_rows), closed=sum(f["closed"] for f in both))
 
 
+def features_then_free_backbone(state_fn, rows, t0):
+    """Read every chain's backbone features first, then drop the backbone.
+
+    The backbone and the reader do not fit on one GPU together for long chains.
+    The features stay on the CPU and the reader takes them from BELT's own store,
+    as it does when both are loaded.
+    """
+    import gc
+
+    import torch
+
+    for r in rows:
+        if r["decisions"]:
+            last_end = r["decisions"][-1]["end"]
+            with torch.inference_mode():
+                state_fn.prefetch([(r["prompt_ids"], r["completion_ids"][:last_end])])
+            for entry in state_fn._store[state_fn._prompt_key(r["prompt_ids"])]:
+                entry[1] = entry[1].cpu()
+    state_fn.provider.model = None
+    gc.collect()
+    torch.cuda.empty_cache()
+    log(stage="features", seconds=round(time.time() - t0),
+        gpu_gb_after_free=round(torch.cuda.memory_allocated(0) / 1e9, 1))
+
+
 def score(args, out):
     """4. Beliefs at every block end, one pass per chain."""
     import torch
@@ -324,6 +349,8 @@ def score(args, out):
     policy = BeltStoppingPolicy.from_file(args.policy)
     policy.validate_checkpoint(runtime.checkpoint_sha256)
     state_fn, readout = runtime.state_fn, runtime.readout
+    if args.backbone_device == "cuda:0":
+        features_then_free_backbone(state_fn, rows, t0)
     for i, r in enumerate(rows):
         if not r["decisions"]:
             continue
@@ -332,7 +359,8 @@ def score(args, out):
         with torch.inference_mode():
             o = state_fn.forward_many([(r["prompt_ids"], r["completion_ids"][:last_end], ends)])[0]
             probs = torch.sigmoid(readout(o["reprs"].float())).tolist()
-        state_fn.clear_store()
+        state_fn._store.pop(state_fn._prompt_key(r["prompt_ids"]), None)
+        state_fn._head_store.clear()
         position = {e: j for j, e in enumerate(ends)}
         for d in r["decisions"]:
             beliefs = dict(zip(TARGETS, probs[position[d["end"]]]))
