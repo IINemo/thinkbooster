@@ -561,6 +561,10 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   `heldout_frontier.py --hidden --policies-h`) does about as well as BELT-B on all
   three benchmarks. `page_data.py` now also writes its curve.
 
+- 4 December: the page is organised by model. One table and one chart cover every
+  model and benchmark (`models.json` replaces `qwen36.json`), followed by the details
+  of each model, how BELT works, and deployment.
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed
