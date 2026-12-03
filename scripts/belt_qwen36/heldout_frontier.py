@@ -10,6 +10,9 @@ one benchmark are pooled, and all runs of a problem stay in the same half.
 same expected-utility objective as ``fit_policies.py``), either from scratch or
 starting from, and pulled towards, the exported ones.
 
+``--hidden`` (``dump_hidden.py``, one file per run) with ``--policies-h``
+(``fit_policies_h.py``) adds BELT-H, and BELT-B fitted on the same chains as it.
+
     python heldout_frontier.py --runs <eval>/runs/aime2025/natural/seed{1,2,3,4} \\
         --policies <eval>/policies --out aime2025_heldout.json
 """
@@ -69,12 +72,19 @@ def main():
         help="grade stops by full answers (never_stop_batch.py --stage free)",
     )
     ap.add_argument("--dense", action="store_true", help="every 2.5%% saved, for the page's chart")
+    ap.add_argument("--hidden", nargs="+", type=Path, help="one dump_hidden.py file per run")
+    ap.add_argument("--policies-h", type=Path)
     ap.add_argument("--refit", action="store_true", help="also refit the policies on the tuning half")
     args = ap.parse_args()
     targets = np.arange(0.025, 0.8001, 0.025) if args.dense else np.array(TARGETS)
 
+    states = []  # per chain, [decisions, 768]
     chains = []  # problem, final correct, total tokens, [(prefix, cost, correct, beliefs|None)]
-    for run in args.runs:
+    for r, run in enumerate(args.runs):
+        dump = {}
+        if args.hidden:
+            d = np.load(args.hidden[r])
+            dump = {k: d["hidden"][d["key"] == k] for k in np.unique(d["key"])}
         minerva = "minerva" in str(run)
         points = {}
         stem = "free" if args.free else "forced"
@@ -95,6 +105,7 @@ def main():
                 # Answers are not counted for finished runs, so not for full ones either.
                 cost = prefix if args.free else prefix + f["forced_tokens"]
                 rows.append((prefix, cost, right, beliefs))
+            states.append(dump.get(str(s["index"])))
             chains.append((s["index"], ok, s["thinking_tokens"], rows))
 
     n, m = len(chains), max(len(c[3]) for c in chains)
@@ -113,9 +124,9 @@ def main():
     problem = np.array([c[0] for c in chains])
     problems = np.unique(problem)
 
-    def scores(pattern):
+    def scores(pattern, folder=args.policies):
         out = []
-        for path in sorted(args.policies.glob(pattern)):
+        for path in sorted(folder.glob(pattern)):
             p = json.loads(path.read_text())
             x = (z[:, :, : len(p["weights"])] - np.array(p["means"])) / np.array(p["stds"])
             out.append(np.where(early, x @ np.array(p["weights"]) + p["intercept"], NEVER))
@@ -128,6 +139,18 @@ def main():
         "BELT-B with length": scores("belt_b_qvrs_d_l*.json"),
         "Now belief only": [np.where(early, z[:, :, 0], NEVER)],
     }
+
+    if args.hidden:
+        rules["BELT-B, chains of H"] = scores("belt_b_qvrs_l*.json", args.policies_h / "b")
+        rules["BELT-H"] = []
+        for path in sorted(args.policies_h.glob("belt_h_l*.json")):
+            p, s = json.loads(path.read_text()), np.full((n, m), NEVER)
+            for i, h in enumerate(states):
+                if h is not None:
+                    x = (h.astype(float) - np.array(p["means"])) / np.array(p["stds"])
+                    s[i, : len(h)] = x @ np.array(p["weights"]) + p["intercept"]
+            assert (s[early] > NEVER).all()
+            rules["BELT-H"].append(s)
 
     exported = [json.loads(p.read_text()) for p in sorted(args.policies.glob("belt_b_qvrs_d_l*.json"))]
     lambdas = json.loads((args.policies / "report.json").read_text())["lambdas"] if args.refit else []
