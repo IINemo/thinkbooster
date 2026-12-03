@@ -328,6 +328,68 @@ stages (`merge`, `answers-a`/`answers-b` on two GPUs, `banks`, `sweep`).
   checkpoint (the benchmark now checkpoints every step).
 - Artem-1's shards were copied to Artem-8 `full_a1/` (sha256 checked).
 
+### Probe training result (2026-12-01)
+
+`capforced_L24_s0` (layer 24, capforced labels, seed 0) ran 3 epochs on
+Artem-8, 2026-11-30 17:40 to 2026-12-01 10:54, 5.1–5.6 h per epoch. The
+trainer kept epoch 2 (validation joint log loss 0.374 / **0.331** / 0.380);
+epoch 3 overfit. About 60 chains per epoch over 16.4k tokens hit an OOM on
+the reader GPU and succeeded on the automatic retry; none was dropped.
+
+- Validation (320 questions): Now AP 0.962 (base 0.727), End AP 0.969; BCE
+  below base rate by 39% (Now), 21% (End), 10% (Later), 52% (Same).
+- Select (3,914 trainable chains): Now AP 0.969 (base 0.722), 0.903 in the
+  first 20% of a chain (base 0.419).
+- Trainer's diagnostic rules on select: margin 0.00 (stop when Now >= End)
+  keeps 76.8% at 24.7% thinking saved and is the only one passing the gate;
+  fixed block stops lose 0.7 pp at 10% and 2.0 pp at 29%. The operating point
+  of that rule moves a lot between epochs, so policies are fitted next.
+- Checkpoint and outputs: `bayesclue/checkpoints`
+  `belt-qwen3_6-35b-a3b/capforced_L24_s0/` (`s1_best.pt` sha256 068b67f2…).
+
+### Policies (2026-12-01)
+
+`fit_policies.py` runs BELT's OLMo B-policy fitter
+(`olmo_policy/rl_controller/iclr/learned_linear_policy.py`, unchanged) on the
+trainer's `val_scored.jsonl`: BELT's salt splits the 320 validation questions
+into 160 policy-fit and 160 development questions; 17 prices, 3 kappas chosen
+on development utility, float64 L-BFGS. Exported to ThinkBooster's policy
+format at threshold 0 for `QVRS` (four belief logits) and `QVRS_D` (plus
+prefix length / 12,000). Deterministic replay, forced answer at the stop:
+
+- Development half: QVRS at the lowest five prices saves 48–51% of thinking
+  at 0.0 pp (block-32 stop: 30% at −0.7 pp).
+- Select split (not used for fitting): QVRS λ0–λ4 save 42–44% within
+  0.05 pp of thinking to the end; λ8 saves 52% at −0.5 pp. Fixed block stops: 30% at −2.1 pp, 10%
+  at −0.8 pp. The fitted policies are far better than the margin rule (25%).
+- Live-run policy chosen on the development half only, before any benchmark
+  ran: `belt_b_qvrs_l04` (no length feature, so shorter out-of-distribution
+  chains do not shift it).
+
+### ThinkBooster port (2026-12-01)
+
+- `BeltRuntime.from_local_checkpoint` builds the backbone, reader and readout
+  with the patched BELT tree's `multilayer_runtime` from `s1_best.pt`, as the
+  trainer did (truncated 24-layer FP8-as-bf16 backbone, `--hs-chunk-size 0`).
+  The scorer and runner take `checkpoint_path`, `model_path`, `backbone_device`.
+- `StrategyBELT` takes `block_stop_strings`; the Qwen3.6 configs use BELT_v3's
+  list ("\n\n" plus indented blank lines). With "\n\n" alone an indented
+  blank line merges two blocks into one step and skips the decision there.
+- Answer extraction falls back to `<answer>` tags: the configs use the
+  probe's training prompt, which asks for them.
+- Configs `config/experiments/belt/qwen36/{math500,minerva,aime2025}_qwen36`:
+  training prompt, T 0.6 / top-p 0.95 / top-k 20, about 16.5k thinking tokens,
+  decisions every 4th block from 4 to 128, vLLM on GPU 0, backbone and reader
+  on GPU 1.
+- Environment (Artem-2, `scripts/belt_qwen36/compat/`): Qwen3.6 needs vLLM
+  0.31 and Transformers 5 while ThinkBooster pins vLLM 0.12, so the runs use
+  the `belt-qwen36` venv unchanged plus an overlay of runner dependencies and
+  a `sitecustomize` shim for lm-polygraph's imports. Transformers 5 replaces
+  its module object in `sys.modules` on first use, so a renamed-class alias
+  set at startup is lost; the shim adds it at import time instead.
+- Artem-2 (both GPUs free, model and venv present) is used instead of Artem-8,
+  which is uncertain_privacy's slot; Artem-1 is at its disk quota.
+
 ## Frontier chart redrawn (2026-11-27)
 
 A colleague could not read the accuracy-against-tokens chart: absolute tokens
@@ -405,6 +467,32 @@ Ni's BELT study on branch `exp/k2-horizon-belt` of the private repository
   replay, BELT + cap on held-out halves). It needs his stop banks
   (`bank.<split>.aug.jsonl` under `/iopsstor/scratch/cscs/jni/k2h/stop_eval/`
   on Clariden, project aa013), which our CSCS account cannot read yet.
+
+## Why BELT fell below the token cap (2026-12-03, Qwen3-1.7B)
+
+The page's BELT-H and BELT-B curves fall below the fixed token cap from about
+30% saving. Same logged runs, two causes on our side:
+
+1. **One price row (main cause).** BELT fits a stop policy per token price; the
+   page used row 7 of 17 and only moved its threshold. With the price chosen as
+   well (tuned on half the problems, scored on the other half), MATH-500 BELT-H
+   minus cap at 20/30/40/50% saving goes from +1.4/+0.6/-3.5/-12.7 to
+   +2.3/+2.2/+3.0/+1.6 points, BELT-B to +1.6/+2.9/+3.2/+2.7. Choosing the
+   price without labels does about as well.
+2. **Broken forced answers for LaTeX.** The prompt ended in `\\boxed{`, but the
+   tokenizer merges `{` with a following backslash, so 13/18 came out as `13`.
+   It now ends in `\\boxed`. Worth 1 to 2 points at 30-50% saving for BELT-H.
+
+Minerva Math (272 problems): no rule differs from the cap beyond noise, before
+or after. Jingwei's K2 protocol also refits the policy on labelled questions
+from the test distribution; on MATH-500 a refit adds nothing over picking a price.
+
+- `price_frontier.py` reproduces the tables; `dump_hidden.py` recomputes the
+  768-d states (logged scores reproduced exactly). Inputs on Artem-1:
+  `~/tb-belt-forced/*_forced.jsonl`, `~/tb-belt-debug/*_hidden.npz`.
+- The page, its data files and its conclusions still show the old curves.
+- The Qwen3.6 benchmark runs of 2026-12-01 used the old forced-answer prompt,
+  and their four AIME runs failed at engine start: rerun before reporting.
 
 ## Open items
 
