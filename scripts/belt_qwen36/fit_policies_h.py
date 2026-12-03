@@ -63,6 +63,16 @@ def main():
 
     checkpoint_sha = sha256(args.checkpoint)
     (args.out / "b").mkdir(parents=True, exist_ok=True)
+    DATA.update(fit=fit, dev=dev, reprs=reprs, lambdas=llp.LAMBDAS)
+    mean, std = llp.standardizer(fit, features=llh.features_from(reprs))
+    with ProcessPoolExecutor(args.workers) as pool:  # forked, so before any torch work here
+        models = list(pool.map(fit_one, range(len(llp.LAMBDAS))))
+    for i, m in enumerate(models):
+        policy = {"schema": "thinkbooster-belt-policy/v1", "checkpoint_sha256": checkpoint_sha,
+                  "feature_space": "H", "weights": [float(x) for x in m["w"]], "intercept": float(m["b"]),
+                  "means": mean.tolist(), "stds": std.tolist(), "threshold": 0.0}
+        (args.out / f"belt_h_l{i:02d}.json").write_text(json.dumps(policy))
+
     weights = llp.fit_models(fit, dev)
     mean, std = llp._standardization(weights)
     for name in ("QVRS", "QVRS_D"):
@@ -70,15 +80,6 @@ def main():
             policy = export_policy(name, m, mean, std, checkpoint_sha)
             (args.out / "b" / f"belt_b_{name.lower()}_l{m['lambda_index']:02d}.json").write_text(json.dumps(policy))
 
-    DATA.update(fit=fit, dev=dev, reprs=reprs, lambdas=llp.LAMBDAS)
-    mean, std = llp.standardizer(fit, features=llh.features_from(reprs))
-    with ProcessPoolExecutor(args.workers) as pool:  # forked: the workers share DATA
-        models = list(pool.map(fit_one, range(len(llp.LAMBDAS))))
-    for i, m in enumerate(models):
-        policy = {"schema": "thinkbooster-belt-policy/v1", "checkpoint_sha256": checkpoint_sha,
-                  "feature_space": "H", "weights": [float(x) for x in m["w"]], "intercept": float(m["b"]),
-                  "means": mean.tolist(), "stds": std.tolist(), "threshold": 0.0}
-        (args.out / f"belt_h_l{i:02d}.json").write_text(json.dumps(policy))
     print("FIT END")
 
 
