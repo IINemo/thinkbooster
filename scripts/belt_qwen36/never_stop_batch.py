@@ -92,10 +92,11 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument(
         "--stage",
-        choices=("gen", "force", "score"),
+        choices=("gen", "force", "free", "score"),
         required=True,
         help="gen: thinking, answers, forced answers, grading (vLLM, one GPU); "
         "force: only the forced answers again, from a finished gen stage; "
+        "free: full answers at the same points, as a live stop writes them; "
         "score: beliefs (reader on GPU 0, backbone on --backbone-device)",
     )
     ap.add_argument("--thinking-budget", type=int, default=16384)
@@ -116,7 +117,7 @@ def main():
         int(cfg.strategy.min_steps),
         int(cfg.strategy.max_blocks),
     )
-    if args.stage == "force":
+    if args.stage in ("force", "free"):
         rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
     else:
         rows = load_questions(cfg, args.limit)
@@ -140,8 +141,9 @@ def main():
     close_id = tok.convert_tokens_to_ids(THINK_CLOSE)
     sampler = dict(temperature=0.6, top_p=0.95, top_k=20)
 
-    if args.stage == "force":
-        force(llm, tok, rows, cfg, sampler, args.seed, out, stride, last)
+    if args.stage in ("force", "free"):
+        free = args.answer_tokens if args.stage == "free" else 0
+        force(llm, tok, rows, cfg, sampler, args.seed, out, stride, last, free)
         stop_engine()
 
     for r in rows:
@@ -247,17 +249,20 @@ def stop_engine():
     os._exit(0)
 
 
-def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
+def force(llm, tok, rows, cfg, sampler, seed, out, stride, last, free=0):
     """Forced answers at every decision and, for a token cap, after the last one.
 
     BELT makes no decision past block ``last``, but a cap can cut there. Those
     points go to forced_tail.jsonl, written last: it marks the stage as done.
+    With ``free`` the model writes a full answer of up to that many tokens after
+    </think>, as a live stop does, and the files are free.jsonl and free_tail.jsonl.
     """
     from vllm import SamplingParams
     from vllm.inputs import TokensPrompt
 
     t0 = time.time()
-    suffix_ids = tok.encode(FORCE_SUFFIX, add_special_tokens=False)
+    suffix = THINK_CLOSE + "\n\n" if free else FORCE_SUFFIX
+    suffix_ids = tok.encode(suffix, add_special_tokens=False)
     jobs = []
     for r in rows:
         early = [d["end"] for d in r["decisions"]]
@@ -271,7 +276,7 @@ def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
             for r, _, end, _ in jobs
         ],
         [
-            SamplingParams(**sampler, max_tokens=49, seed=seed * 1_000_003 + r["index"] * 1000 + k)
+            SamplingParams(**sampler, max_tokens=free or 49, seed=seed * 1_000_003 + r["index"] * 1000 + k)
             for r, k, _, _ in jobs
         ],
     )
@@ -279,7 +284,7 @@ def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
     early_rows, tail_rows = [], []
     for (r, k, end, is_tail), o in zip(jobs, outs):
         text = o.outputs[0].text
-        content = forced_content(text)
+        content = (extract_answer(text) or None) if free else forced_content(text)
         closed = content is not None
         row = {
             "index": r["index"],
@@ -289,7 +294,7 @@ def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
             "closed": closed,
             "forced_tokens": (
                 len(tok.encode(content + "}", add_special_tokens=False))
-                if closed
+                if closed and not free
                 else len(o.outputs[0].token_ids)
             ),
         }
@@ -303,9 +308,10 @@ def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
     for f in both:
         pair = (f["forced_answer"], gold[f["index"]])
         f["correct"], f["grading_timeout"] = graded[pair] if f["closed"] else (False, False)
-    for name, part in (("forced.jsonl", early_rows), ("forced_tail.jsonl", tail_rows)):
+    stem = "free" if free else "forced"
+    for name, part in ((f"{stem}.jsonl", early_rows), (f"{stem}_tail.jsonl", tail_rows)):
         (out / name).write_text("".join(json.dumps(f) + "\n" for f in part))
-    log(stage="forced", seconds=round(time.time() - t0), decisions=len(early_rows),
+    log(stage=stem, seconds=round(time.time() - t0), decisions=len(early_rows),
         tail=len(tail_rows), closed=sum(f["closed"] for f in both))
 
 

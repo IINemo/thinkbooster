@@ -36,6 +36,11 @@ def main():
     ap.add_argument("--policies", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--splits", type=int, default=20)
+    ap.add_argument(
+        "--free",
+        action="store_true",
+        help="grade stops by full answers (never_stop_batch.py --stage free)",
+    )
     ap.add_argument("--dense", action="store_true", help="every 2.5%% saved, for the page's chart")
     args = ap.parse_args()
     targets = np.arange(0.025, 0.6001, 0.025) if args.dense else np.array(TARGETS)
@@ -44,7 +49,8 @@ def main():
     for run in args.runs:
         minerva = "minerva" in str(run)
         points = {}
-        for name in ("forced.jsonl", "forced_tail.jsonl"):
+        stem = "free" if args.free else "forced"
+        for name in (f"{stem}.jsonl", f"{stem}_tail.jsonl"):
             for f in jsonl(run / name):
                 points.setdefault(f["index"], {})[f["decision"]] = f
         for s in json.loads((run / "results.json").read_text()):
@@ -58,7 +64,9 @@ def main():
                     right = minerva_correct(f["forced_answer"], gold, right)
                 beliefs = decisions[k]["beliefs"] if k < len(decisions) else None
                 prefix = f["prefix_tokens"]
-                rows.append((prefix, prefix + f["forced_tokens"], right, beliefs))
+                # Answers are not counted for finished runs, so not for full ones either.
+                cost = prefix if args.free else prefix + f["forced_tokens"]
+                rows.append((prefix, cost, right, beliefs))
             chains.append((s["index"], ok, s["thinking_tokens"], rows))
 
     n, m = len(chains), max(len(c[3]) for c in chains)
