@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[2] / "reports" / "belt_tutorial" / "qwen36.json"
-NAMES = {"fixed token cap": "Fixed cap", "BELT-B": "BELT-B", "Now belief only": "Now only"}
+NAMES = {"fixed token cap": "Fixed cap", "BELT-B": "BELT-B", "BELT-H": "BELT-H", "Now belief only": "Now only"}
 
 
 def main():

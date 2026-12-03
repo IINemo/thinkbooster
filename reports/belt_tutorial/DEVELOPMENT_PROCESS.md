@@ -557,6 +557,10 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   +2.0. `heldout_frontier.py --refit` refits the policy weights on half of the
   benchmark: no gain on Minerva, so the gap is not a threshold problem.
 
+- 4 December: BELT-H for Qwen3.6 (`dump_hidden.py`, `fit_policies_h.py`,
+  `heldout_frontier.py --hidden --policies-h`) does about as well as BELT-B on all
+  three benchmarks. `page_data.py` now also writes its curve.
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed
