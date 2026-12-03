@@ -36,7 +36,9 @@ def main():
     ap.add_argument("--policies", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--splits", type=int, default=20)
+    ap.add_argument("--dense", action="store_true", help="every 2.5%% saved, for the page's chart")
     args = ap.parse_args()
+    targets = np.arange(0.025, 0.6001, 0.025) if args.dense else np.array(TARGETS)
 
     chains = []  # problem, final correct, total tokens, [(prefix, cost, correct, beliefs|None)]
     for run in args.runs:
@@ -111,14 +113,14 @@ def main():
                 hi = mid - 1
         return v[lo], run(score, v[lo], idx)[0].mean()
 
-    acc, tok = np.zeros((2, len(rules), len(TARGETS), n))
+    acc, tok = np.zeros((2, len(rules), len(targets), n))
     for split in range(args.splits):
         perm = np.random.default_rng(split).permutation(problems)
         half = np.isin(problem, perm[: len(perm) // 2])
         one, two = np.flatnonzero(half), np.flatnonzero(~half)
         for a, b in ((one, two), (two, one)):
             for j, family in enumerate(rules.values()):
-                for g, target in enumerate(TARGETS):
+                for g, target in enumerate(targets):
                     t, _, s = max(((*tune(s, a, target), s) for s in family), key=lambda x: x[1])
                     y, c = run(s, t, b)
                     acc[j, g, b] += y / args.splits
@@ -133,13 +135,13 @@ def main():
     print("accuracy change in points (realised saving %) | minus the cap [95% over problems]")
     for j, name in enumerate(rules):
         cells, rows = [], []
-        for g in range(len(TARGETS)):
+        for g in range(len(targets)):
             change = 100 * (acc[j, g] - ok).mean()
             saved = 100 * (1 - tok[j, g].mean() / total.mean())
             d = 100 * (acc[j, g] - acc[0, g])
             per = np.array([d[ix].mean() for ix in groups])
             lo, hi = np.quantile(per[draw].mean(1), [0.025, 0.975])
-            rows.append({"target": TARGETS[g], "saved": saved, "change": change,
+            rows.append({"target": round(float(targets[g]), 3), "saved": saved, "change": change,
                          "minus_cap": per.mean(), "ci95": [lo, hi]})
             cells.append(f"{change:6.1f} ({saved:2.0f})"
                          + (f" | {per.mean():+5.1f} [{lo:+5.1f},{hi:+5.1f}]" if j else " " * 24))
