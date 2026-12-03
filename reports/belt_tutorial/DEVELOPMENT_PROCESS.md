@@ -539,6 +539,14 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 - `numeric_grade.py` ignores units ("4.49 cm"): without it the final answers were
   graded harder than the forced ones and early stopping seemed to raise accuracy.
 
+- AIME 2025 (30 problems, 4 runs each, 74.2% at 15,738 thinking tokens; about 26 of
+  30 runs hit the 16,384 limit): BELT-B is well ahead of the cap, +6.5 to +13.4
+  points at 10-60% saved. Short forced answers made the cap look worse still, so
+  stops are graded by full answers (`--stage free`, `heldout_frontier.py --free`).
+- Artem-1 deletes `/dev/shm` files when the last ssh session closes; our disk quota
+  there is full. Single-GPU scoring (`--backbone-device cuda:0`) matches the
+  two-GPU scores (largest belief difference 1.3e-6).
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed
