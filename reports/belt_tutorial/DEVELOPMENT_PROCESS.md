@@ -532,6 +532,13 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 - `run_batch_queue.sh` runs everything on one GPU and reports real exit codes;
   it replaces `run_batch_lanes.sh`.
 
+- Results (BELT-B against a token cap, held-out halves): MATH-500, 97.0% at 6,433
+  thinking tokens, tied up to 50% saved and +2.2 points at 60%; Minerva, 68.4% at
+  7,341 tokens, no better than the cap (up to 1 point lower). `heldout_frontier.py`
+  computes them, `page_data.py` writes the page's `qwen36.json`.
+- `numeric_grade.py` ignores units ("4.49 cm"): without it the final answers were
+  graded harder than the forced ones and early stopping seemed to raise accuracy.
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed
