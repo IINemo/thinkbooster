@@ -476,21 +476,35 @@ The page's BELT-H and BELT-B curves fall below the fixed token cap from about
 1. **One price row (main cause).** BELT fits a stop policy per token price; the
    page used row 7 of 17 and only moved its threshold. With the price chosen as
    well (tuned on half the problems, scored on the other half), MATH-500 BELT-H
-   minus cap at 20/30/40/50% saving goes from +1.4/+0.6/-3.5/-12.7 to
-   +2.3/+2.2/+3.0/+1.6 points, BELT-B to +1.6/+2.9/+3.2/+2.7. Choosing the
-   price without labels does about as well.
+   minus cap at 20/30/40/50% saving goes from +0.3/+0.6/-3.6/-12.7 to
+   +1.1/+2.2/+2.9/+1.6 points, BELT-B to +0.5/+2.9/+3.1/+2.7. Choosing the
+   price without labels does about as well. At a 40% saving both price choices
+   stop as many runs; the single price stops the shorter ones too early.
 2. **Broken forced answers for LaTeX.** The prompt ended in `\\boxed{`, but the
    tokenizer merges `{` with a following backslash, so 13/18 came out as `13`.
    It now ends in `\\boxed`. Worth 1 to 2 points at 30-50% saving for BELT-H.
 
-Minerva Math (272 problems): no rule differs from the cap beyond noise, before
+A third issue favoured BELT: the cap could only cut at BELT's decision points, so
+the 87 of 500 MATH-500 runs past block 128 were never cut. With forced answers
+there (`forced_answers.py --tail`) the cap loses 2.3 instead of 3.4 points at 20%
+saving; the numbers above include this. At 10-20% saving BELT's lead is within noise.
+
+Minerva Math (272 problems): BELT-B ties the cap, BELT-H is 2-3 points lower at
+30-40% saving. Apart from that no rule differs from the cap beyond noise, before
 or after. Jingwei's K2 protocol also refits the policy on labelled questions
 from the test distribution; on MATH-500 a refit adds nothing over picking a price.
 
 - `price_frontier.py` reproduces the tables; `dump_hidden.py` recomputes the
   768-d states (logged scores reproduced exactly). Inputs on Artem-1:
   `~/tb-belt-forced/*_forced.jsonl`, `~/tb-belt-debug/*_hidden.npz`.
-- The page, its data files and its conclusions still show the old curves.
+- Page updated and published: https://claude.ai/artifact/G8V55ThAwwZW7sDYCTweJ5
+  (private; the two earlier URLs belong to accounts this session cannot edit).
+  `refresh_page_data.py` writes the new forced answers into `trajectories.json`,
+  `price_frontier.py --page` writes the curves. The "Missed it" story was an
+  artefact of the old prompt and was replaced (MATH-500 #276).
+- `index.html`, `trajectories.json` and `frontiers.json` are updated locally but
+  not committed: the repository is public and the page holds the K2 section
+  built from Jingwei's private branch.
 - The Qwen3.6 benchmark runs of 2026-12-01 used the old forced-answer prompt,
   and their four AIME runs failed at engine start: rerun before reporting.
 

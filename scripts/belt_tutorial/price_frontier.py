@@ -10,6 +10,11 @@ scored on the other half:
 * ``price without labels``: the price whose own boundary (0) is nearest the
   threshold that gives the saving; uses token counts only.
 
+BELT decides only up to block 128. With ``--tail`` (``forced_answers.py --tail``)
+the token cap can cut later too, as a real cap would; the cap restricted to
+BELT's decision points is kept for comparison. ``BELT + cap`` stops where a
+price's own boundary (0) says so, or at N tokens.
+
 Inputs: the page's ``trajectories.json``, forced answers (``forced_answers.py``),
 states (``dump_hidden.py``) and BELT's published seed-0 policies.
 
@@ -27,6 +32,7 @@ import numpy as np
 
 DATA = Path(__file__).resolve().parents[2] / "reports" / "belt_tutorial"
 TARGETS = (0.1, 0.2, 0.3, 0.4, 0.5)
+NEVER, ALWAYS = -1e9, 1e9
 
 
 def logit(p):
@@ -38,10 +44,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--forced", type=Path, help="default: the page's own answers")
+    ap.add_argument("--tail", type=Path, help="forced answers after block 128")
     ap.add_argument("--hidden", required=True, type=Path)
     ap.add_argument("--policy-h", required=True, type=Path)
     ap.add_argument("--splits", type=int, default=20)
+    ap.add_argument(
+        "--page",
+        type=Path,
+        help="write the page's frontiers.json entry for this dataset (dense savings)",
+    )
     args = ap.parse_args()
+    targets = np.arange(0.025, 0.5001, 0.025) if args.page else np.array(TARGETS)
 
     runs = json.loads((DATA / "trajectories.json").read_text())
     runs = [r for r in runs if r["ds"] == args.dataset]
@@ -50,22 +63,34 @@ def main():
         for line in args.forced.read_text().splitlines():
             row = json.loads(line)
             forced[row["index"], row["decision"]] = row
-    n, m = len(runs), max(len(r["p"]) for r in runs)
+    tail = {}
+    if args.tail:
+        for line in args.tail.read_text().splitlines():
+            row = json.loads(line)
+            tail.setdefault(row["index"], []).append(row)
+    n = len(runs)
+    m = max(len(r["p"]) + len(tail.get(r["i"], [])) for r in runs)
+    early = np.zeros((n, m), bool)  # BELT's own decision points
     mask = np.zeros((n, m), bool)
     right, prefix, cost = np.zeros((3, n, m))
     beliefs = np.zeros((n, m, 5))
     for i, r in enumerate(runs):
         for k, p in enumerate(r["p"]):
             f = forced[r["i"], k] if forced else {"correct": p[6], "forced_tokens": p[8]}
-            mask[i, k], right[i, k] = True, f["correct"]
+            mask[i, k], early[i, k], right[i, k] = True, True, f["correct"]
             prefix[i, k], cost[i, k] = p[0], p[0] + f["forced_tokens"]
             beliefs[i, k] = [*map(logit, p[1:5]), p[0] / 12000]
+        for k, t in enumerate(tail.get(r["i"], []), len(r["p"])):
+            mask[i, k], right[i, k], prefix[i, k] = True, t["correct"], t["prefix_tokens"]
+            cost[i, k] = t["prefix_tokens"] + t["forced_tokens"]
     ok = np.array([r["ok"] for r in runs], float)
     total = np.array([r["T"] for r in runs], float)
 
     pb = json.loads((DATA / "policies_b.json").read_text())
     z = (beliefs - np.array(pb["mean"])) / np.array(pb["std"])
-    belt_b = [z @ np.array(row["w"]) + row["b"] for row in pb["rows"]]
+    belt_b = [
+        np.where(early, z @ np.array(row["w"]) + row["b"], NEVER) for row in pb["rows"]
+    ]
     ph = json.loads(args.policy_h.read_text())
     dump = np.load(args.hidden)
     x = dump["hidden"].astype(np.float16).astype(float)
@@ -74,7 +99,7 @@ def main():
     where = np.array([(row_of[int(i)], k) for i, k in dump["index"]])
     belt_h = []
     for row in ph["rows"]:
-        s = np.zeros((n, m))
+        s = np.full((n, m), NEVER)
         s[where[:, 0], where[:, 1]] = x @ np.array(row["w"]) + row["b"]
         belt_h.append(s)
 
@@ -87,7 +112,8 @@ def main():
         )
 
     def tune(score, idx, saving):
-        v = np.unique(np.quantile(score[idx][mask[idx]], np.linspace(0, 1, 400)))
+        v = score[idx][mask[idx]]
+        v = np.unique(np.quantile(v[v > NEVER], np.linspace(0, 1, 400)))
         lo, hi = 0, len(v) - 1
         while lo < hi:
             mid = (lo + hi + 1) // 2
@@ -99,34 +125,60 @@ def main():
 
     rules = {
         "fixed token cap": ("one", [prefix]),
+        "cap, only up to block 128": ("one", [np.where(early, prefix, NEVER)]),
         "BELT-H, 1 price": ("one", [belt_h[7]]),
         "BELT-H, price by labels": ("labels", belt_h),
         "BELT-H, price without labels": ("free", belt_h),
+        "BELT-H + cap": ("labels", [np.where(q >= 0, ALWAYS, prefix) for q in belt_h]),
         "BELT-B, 1 price": ("one", [belt_b[7]]),
         "BELT-B, price by labels": ("labels", belt_b),
         "BELT-B, price without labels": ("free", belt_b),
+        "BELT-B + cap": ("labels", [np.where(q >= 0, ALWAYS, prefix) for q in belt_b]),
     }
-    acc, tok = np.zeros((2, len(rules), len(TARGETS), n))
+    now = np.where(early, beliefs[:, :, 0], NEVER)
+    rules["Now belief only"] = ("one", [now])
+    if args.page:
+        names = {
+            "BELT-H": "BELT-H, price by labels",
+            "BELT-B": "BELT-B, price by labels",
+            "Now only": "Now belief only",
+            "Fixed cap": "fixed token cap",
+            "BELT-H 1 price": "BELT-H, 1 price",
+        }
+        rules = {k: rules[v] for k, v in names.items()}
+    acc, tok = np.zeros((2, len(rules), len(targets), n))
     for split in range(args.splits):
         perm = np.random.default_rng(split).permutation(n)
         for a, b in ((perm[: n // 2], perm[n // 2 :]), (perm[n // 2 :], perm[: n // 2])):
             for j, (how, scores) in enumerate(rules.values()):
-                for g, target in enumerate(TARGETS):
+                for g, target in enumerate(targets):
                     tuned = [(*tune(s, a, target), s) for s in scores]
                     if how == "free":
-                        pick = min(tuned, key=lambda t: abs(t[0]) / t[2][a][mask[a]].std())
+                        pick = min(tuned, key=lambda t: abs(t[0]) / t[2][a][early[a]].std())
                     else:
                         pick = max(tuned, key=lambda t: t[1])
                     y, c = run(pick[2], pick[0], b)
                     acc[j, g, b] += y / args.splits
                     tok[j, g, b] += c / args.splits
 
+    if args.page:
+        entry = {}
+        for j, name in enumerate(rules):
+            pts = [[0.0, ok.mean(), total.mean()]]
+            for g in range(len(targets)):
+                saved = 1 - tok[j, g].mean() / total.mean()
+                pts.append([saved, acc[j, g].mean(), tok[j, g].mean()])
+            pts.sort()
+            entry[name] = [[round(x, 4), round(y, 4), round(t, 1)] for x, y, t in pts]
+        args.page.write_text(json.dumps(entry, separators=(",", ":")))
+        return
+
     boot = np.random.default_rng(0).integers(0, n, (4000, n))
     print(f"{args.dataset}: n={n}, thinking to the end {100 * ok.mean():.1f}%")
     print("accuracy change in points (realised saving %) | minus the cap [95% over problems]")
     for j, name in enumerate(rules):
         cells = []
-        for g in range(len(TARGETS)):
+        for g in range(len(targets)):
             d = 100 * (acc[j, g] - acc[0, g])
             lo, hi = np.quantile(d[boot].mean(1), [0.025, 0.975])
             saved = 100 * (1 - tok[j, g].mean() / total.mean())
