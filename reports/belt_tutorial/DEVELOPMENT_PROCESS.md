@@ -522,6 +522,16 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 - With it BELT-B still ties the cap and BELT-H is below it at almost every
   saving, by up to 1.8 points, not significant with 272 problems (this replaces the "2-3 points lower" above).
 
+### Qwen3.6-35B-A3B benchmark rerun (2026-12-03)
+
+- The four AIME runs of 2026-12-01 failed because the previous job's vLLM engine
+  still held the GPU. `never_stop_batch.py` now kills its engine on exit.
+- `--stage force` redoes the forced answers of a finished run (the old ones used
+  the broken `\\boxed{` prompt), and adds answers after block 128 for the token
+  cap (`forced_tail.jsonl`). Thinking and beliefs are reused.
+- `run_batch_queue.sh` runs everything on one GPU and reports real exit codes;
+  it replaces `run_batch_lanes.sh`.
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed

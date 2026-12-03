@@ -92,15 +92,17 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument(
         "--stage",
-        choices=("gen", "score"),
+        choices=("gen", "force", "score"),
         required=True,
-        help="gen: thinking, answers, forced answers, grading (vLLM on GPU 0); "
-        "score: beliefs (reader on GPU 0, backbone on GPU 1, as in training)",
+        help="gen: thinking, answers, forced answers, grading (vLLM, one GPU); "
+        "force: only the forced answers again, from a finished gen stage; "
+        "score: beliefs (reader on GPU 0, backbone on --backbone-device)",
     )
     ap.add_argument("--thinking-budget", type=int, default=16384)
     ap.add_argument("--answer-tokens", type=int, default=2048)
     ap.add_argument("--max-num-seqs", type=int, default=48)
     ap.add_argument("--gpu-memory-utilization", type=float, default=0.92)
+    ap.add_argument("--backbone-device", default="cuda:1", help="score stage")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -114,7 +116,10 @@ def main():
         int(cfg.strategy.min_steps),
         int(cfg.strategy.max_blocks),
     )
-    rows = load_questions(cfg, args.limit)
+    if args.stage == "force":
+        rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
+    else:
+        rows = load_questions(cfg, args.limit)
     log(stage="questions", n=len(rows), dataset=cfg.dataset.data_name)
 
     os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
@@ -134,6 +139,10 @@ def main():
     tok = llm.get_tokenizer()
     close_id = tok.convert_tokens_to_ids(THINK_CLOSE)
     sampler = dict(temperature=0.6, top_p=0.95, top_k=20)
+
+    if args.stage == "force":
+        force(llm, tok, rows, cfg, sampler, args.seed, out, stride, last)
+        stop_engine()
 
     for r in rows:
         chat = [
@@ -202,55 +211,17 @@ def main():
         r["answer_tokens"] = len(o.outputs[0].token_ids)
         r["extracted_answer"] = extract_answer(r["answer_text"])
 
-    suffix_ids = tok.encode(FORCE_SUFFIX, add_special_tokens=False)
-    jobs = [
-        (r, k, d)
-        for r in rows
-        for k, d in enumerate(r["decisions"])
-    ]
-    forced = llm.generate(
-        [
-            TokensPrompt(prompt_token_ids=r["prompt_ids"] + r["completion_ids"][: d["end"]] + suffix_ids)
-            for r, k, d in jobs
-        ],
-        [
-            SamplingParams(**sampler, max_tokens=49,
-                           seed=args.seed * 1_000_003 + r["index"] * 1000 + k)
-            for r, k, d in jobs
-        ],
-    )
-    forced_rows = []
-    for (r, k, d), o in zip(jobs, forced):
-        text = o.outputs[0].text
-        content = forced_content(text)
-        closed = content is not None
-        forced_rows.append(
-            {
-                "index": r["index"],
-                "decision": k,
-                "forced_answer": (content or text).strip(),
-                "closed": closed,
-                "forced_tokens": (
-                    len(tok.encode(content + "}", add_special_tokens=False))
-                    if closed
-                    else len(o.outputs[0].token_ids)
-                ),
-            }
-        )
-    log(stage="answers", seconds=round(time.time() - t0), forced=len(forced_rows))
+    log(stage="answers", seconds=round(time.time() - t0))
+    force(llm, tok, rows, cfg, sampler, args.seed, out, stride, last)
 
-    # Grade final and forced answers with ThinkBooster's exact match.
-    fmt, name = cfg.dataset.answer_format, cfg.dataset.data_name
-    by_index = {r["index"]: r for r in rows}
-    pairs = [(r["extracted_answer"], r["gold"]) for r in rows]
-    pairs += [(f["forced_answer"], by_index[f["index"]]["gold"]) for f in forced_rows if f["closed"]]
-    graded = grade_all(pairs, fmt, name)
+    # Grade the final answers with ThinkBooster's exact match.
+    graded = grade_all(
+        [(r["extracted_answer"], r["gold"]) for r in rows],
+        cfg.dataset.answer_format,
+        cfg.dataset.data_name,
+    )
     for r in rows:
         r["is_correct"], r["grading_timeout"] = graded[(r["extracted_answer"], r["gold"])]
-    for f in forced_rows:
-        pair = (f["forced_answer"], by_index[f["index"]]["gold"])
-        f["correct"], f["grading_timeout"] = graded[pair] if f["closed"] else (False, False)
-    (out / "forced.jsonl").write_text("".join(json.dumps(f) + "\n" for f in forced_rows))
     log(stage="graded", accuracy=sum(r["is_correct"] for r in rows) / len(rows))
     keep = ("index", "question", "gold", "prompt_ids", "completion_ids", "block_ends",
             "decisions", "thinking_text", "closed", "answer_text", "answer_tokens",
@@ -259,10 +230,83 @@ def main():
         "".join(json.dumps({k: r[k] for k in keep}) + "\n" for r in rows)
     )
     log(stage="generated", rows=len(rows))
-    # vLLM's engine can keep a finished interpreter alive on exit; the
-    # outputs are written, so leave now.
+    stop_engine()
+
+
+def stop_engine():
+    """Leave now, without an engine process that would keep holding the GPU.
+
+    vLLM can keep a finished interpreter alive, and os._exit alone leaves its
+    engine running: the next job then finds no free memory.
+    """
+    import psutil
+
+    for child in psutil.Process().children(recursive=True):
+        child.kill()
     sys.stdout.flush()
     os._exit(0)
+
+
+def force(llm, tok, rows, cfg, sampler, seed, out, stride, last):
+    """Forced answers at every decision and, for a token cap, after the last one.
+
+    BELT makes no decision past block ``last``, but a cap can cut there. Those
+    points go to forced_tail.jsonl, written last: it marks the stage as done.
+    """
+    from vllm import SamplingParams
+    from vllm.inputs import TokensPrompt
+
+    t0 = time.time()
+    suffix_ids = tok.encode(FORCE_SUFFIX, add_special_tokens=False)
+    jobs = []
+    for r in rows:
+        early = [d["end"] for d in r["decisions"]]
+        tail = [
+            e for b, e in enumerate(r["block_ends"], start=1) if b > last and b % stride == 0
+        ]
+        jobs += [(r, k, e, k >= len(early)) for k, e in enumerate(early + tail)]
+    outs = llm.generate(
+        [
+            TokensPrompt(prompt_token_ids=r["prompt_ids"] + r["completion_ids"][:end] + suffix_ids)
+            for r, _, end, _ in jobs
+        ],
+        [
+            SamplingParams(**sampler, max_tokens=49, seed=seed * 1_000_003 + r["index"] * 1000 + k)
+            for r, k, _, _ in jobs
+        ],
+    )
+    gold = {r["index"]: r["gold"] for r in rows}
+    early_rows, tail_rows = [], []
+    for (r, k, end, is_tail), o in zip(jobs, outs):
+        text = o.outputs[0].text
+        content = forced_content(text)
+        closed = content is not None
+        row = {
+            "index": r["index"],
+            "decision": k,
+            "prefix_tokens": end,
+            "forced_answer": (content or text).strip(),
+            "closed": closed,
+            "forced_tokens": (
+                len(tok.encode(content + "}", add_special_tokens=False))
+                if closed
+                else len(o.outputs[0].token_ids)
+            ),
+        }
+        (tail_rows if is_tail else early_rows).append(row)
+    both = early_rows + tail_rows
+    graded = grade_all(
+        [(f["forced_answer"], gold[f["index"]]) for f in both if f["closed"]],
+        cfg.dataset.answer_format,
+        cfg.dataset.data_name,
+    )
+    for f in both:
+        pair = (f["forced_answer"], gold[f["index"]])
+        f["correct"], f["grading_timeout"] = graded[pair] if f["closed"] else (False, False)
+    for name, part in (("forced.jsonl", early_rows), ("forced_tail.jsonl", tail_rows)):
+        (out / name).write_text("".join(json.dumps(f) + "\n" for f in part))
+    log(stage="forced", seconds=round(time.time() - t0), decisions=len(early_rows),
+        tail=len(tail_rows), closed=sum(f["closed"] for f in both))
 
 
 def score(args, out):
@@ -275,7 +319,7 @@ def score(args, out):
         os.environ["BELT_QWEN36_CHECKPOINT"],
         model_path=os.environ["BELT_QWEN36_SNAPSHOT"],
         device="cuda:0",
-        backbone_device="cuda:1",
+        backbone_device=args.backbone_device,
     )
     policy = BeltStoppingPolicy.from_file(args.policy)
     policy.validate_checkpoint(runtime.checkpoint_sha256)
