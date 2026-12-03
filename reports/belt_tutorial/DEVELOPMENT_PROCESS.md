@@ -519,8 +519,8 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   and accepts 1e-6 for 1e-8. `numeric_grade.py` compares Minerva numbers within
   1%; thinking to the end goes from 44.1% to 51.1%. `refresh_page_data.py` and
   `price_frontier.py` use it for Minerva only; the shared evaluator is unchanged.
-- With it BELT-B still ties the cap and BELT-H is 1 to 2 points lower at 30-40%
-  saving, within noise (this replaces the "2-3 points lower" above).
+- With it BELT-B still ties the cap and BELT-H is below it at almost every
+  saving, by up to 1.8 points, not significant with 272 problems (this replaces the "2-3 points lower" above).
 
 ## Open items
 
