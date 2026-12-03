@@ -13,7 +13,7 @@ data comes out of a batch pipeline about ten times faster:
    to tokens exactly as ``BeltRuntime.score_prefix`` maps them (the text is
    re-tokenized, a block ends after the last token starting inside it).
    Decisions at every 4th block from 4 to 128.
-3. Forced answers at every decision: prefix + "</think>\\n\\n\\boxed{", 48
+3. Forced answers at every decision: prefix + "</think>\\n\\n\\boxed", 49
    tokens, brace-balanced, graded with ThinkBooster's exact-match evaluator
    (``scripts/belt_tutorial/forced_answers.py``).
 4. Beliefs at every block end from ONE pass over the chain with BELT's
@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts" / "belt_tutorial"))
 
-from forced_answers import boxed_content, grade_all  # noqa: E402
+from forced_answers import FORCE_SUFFIX, forced_content, grade_all  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 
 from thinkbooster.belt.blocks import block_end_offsets  # noqa: E402
@@ -48,7 +48,6 @@ from thinkbooster.belt.runtime import BeltRuntime  # noqa: E402
 from thinkbooster.utils.answer_extraction import extract_answer  # noqa: E402
 
 THINK_CLOSE = "</think>"
-FORCE_SUFFIX = "</think>\n\n\\boxed{"
 
 
 def log(**kw):
@@ -215,7 +214,7 @@ def main():
             for r, k, d in jobs
         ],
         [
-            SamplingParams(**sampler, max_tokens=48,
+            SamplingParams(**sampler, max_tokens=49,
                            seed=args.seed * 1_000_003 + r["index"] * 1000 + k)
             for r, k, d in jobs
         ],
@@ -223,7 +222,7 @@ def main():
     forced_rows = []
     for (r, k, d), o in zip(jobs, forced):
         text = o.outputs[0].text
-        content = boxed_content(text)
+        content = forced_content(text)
         closed = content is not None
         forced_rows.append(
             {

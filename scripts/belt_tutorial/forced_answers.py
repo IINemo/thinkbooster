@@ -1,7 +1,7 @@
 """Force an answer at every BELT decision point of a never-stop run.
 
 For each logged decision, the reasoning prefix up to that block is closed with
-``</think>\\n\\n\\boxed{`` and decoded for at most 48 tokens, as in the BELT
+``</think>\\n\\n\\boxed`` and decoded for at most 48 tokens, as in the BELT
 paper's forced-answer protocol (appendix A.3). The paper's answers are integers
 and it stops at the first ``}``; LaTeX answers nest braces (``\\frac{\\pi}{2}``),
 so the answer here is the text up to the brace that closes ``\\boxed{``.
@@ -24,7 +24,10 @@ from transformers import AutoTokenizer
 
 from thinkbooster.evaluation.exact_match import EvaluatorExactMatch
 
-FORCE_SUFFIX = "</think>\n\n\\boxed{"
+# No opening brace: the tokenizer merges "{" with a following backslash, so a
+# prompt ending in a lone "{" almost never continues with "\\frac" (13/18 came
+# out as "13"). The model writes the brace itself. Integers are unaffected.
+FORCE_SUFFIX = "</think>\n\n\\boxed"
 
 
 _EVALUATOR = None
@@ -89,6 +92,12 @@ def boxed_content(text):
                 return text[:i]
             depth -= 1
     return None
+
+
+def forced_content(text):
+    """Answer inside the braces the model opened after FORCE_SUFFIX, or None."""
+    text = text.lstrip()
+    return boxed_content(text[1:]) if text.startswith("{") else None
 
 
 def prompt_text(config, question):
@@ -174,7 +183,7 @@ def main():
         temperature=0.6,
         top_p=0.95,
         top_k=20,
-        max_tokens=48,
+        max_tokens=49,
         seed=int(config.system.seed),
     )
     outputs = llm.generate([j[2] for j in jobs], params)
@@ -187,7 +196,7 @@ def main():
     by_index = {s["index"]: s for s in samples}
     rows = []
     for (index, k, _), output in zip(jobs, outputs):
-        content = boxed_content(output.outputs[0].text)
+        content = forced_content(output.outputs[0].text)
         closed = content is not None
         answer = (content or output.outputs[0].text).strip()
         rows.append(
