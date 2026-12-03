@@ -21,7 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "belt_tutorial"))
 from numeric_grade import minerva_correct  # noqa: E402
 
-TARGETS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+TARGETS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
 BELIEFS = ("q", "v", "r", "stability")
 NEVER = -1e9
 
@@ -43,7 +43,7 @@ def main():
     )
     ap.add_argument("--dense", action="store_true", help="every 2.5%% saved, for the page's chart")
     args = ap.parse_args()
-    targets = np.arange(0.025, 0.6001, 0.025) if args.dense else np.array(TARGETS)
+    targets = np.arange(0.025, 0.8001, 0.025) if args.dense else np.array(TARGETS)
 
     chains = []  # problem, final correct, total tokens, [(prefix, cost, correct, beliefs|None)]
     for run in args.runs:
