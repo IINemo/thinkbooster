@@ -547,6 +547,16 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   there is full. Single-GPU scoring (`--backbone-device cuda:0`) matches the
   two-GPU scores (largest belief difference 1.3e-6).
 
+- 3 December: grading formulas was not repeatable (after one comparison timed out,
+  that worker marked later formulas wrong). `grade_all` now uses one process per
+  answer, and `regrade.py` regraded every saved answer: 342 of 3,536 full Minerva
+  answers changed for Qwen3.6, none on MATH-500 or AIME. Minerva with full thinking
+  is 68.8% (Qwen3.6) and 52.2% (Qwen3-1.7B).
+- Final Qwen3.6 numbers use full answers. BELT-B minus the cap: AIME +8 to +13 points
+  at 20-60% saved; MATH-500 +0.5 to +1.0 up to 50%, +3 to +7 beyond; Minerva -1.9 to
+  +2.0. `heldout_frontier.py --refit` refits the policy weights on half of the
+  benchmark: no gain on Minerva, so the gap is not a threshold problem.
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed

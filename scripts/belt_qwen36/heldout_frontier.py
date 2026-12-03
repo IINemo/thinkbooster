@@ -6,6 +6,10 @@ does for Qwen3-1.7B. BELT picks its price and threshold on the tuning half. The
 token cap can cut at every 4th block end, also after BELT's last decision. Seeds of
 one benchmark are pooled, and all runs of a problem stay in the same half.
 
+``--refit`` adds policies whose weights are fitted on the tuning half as well (the
+same expected-utility objective as ``fit_policies.py``), either from scratch or
+starting from, and pulled towards, the exported ones.
+
     python heldout_frontier.py --runs <eval>/runs/aime2025/natural/seed{1,2,3,4} \\
         --policies <eval>/policies --out aime2025_heldout.json
 """
@@ -26,6 +30,29 @@ BELIEFS = ("q", "v", "r", "stability")
 NEVER = -1e9
 
 
+def refit(x, early, right, cost, ok, total, lam, w0, b0, pull):
+    """Weights that maximise expected accuracy minus lam * tokens on these runs."""
+    import torch
+
+    x, right, cost, ok, total, w0 = (torch.tensor(v, dtype=torch.float64) for v in (x, right, cost, ok, total, w0))
+    early = torch.tensor(early)
+    w, b = w0.clone().requires_grad_(), torch.tensor(float(b0), dtype=torch.float64, requires_grad=True)
+    opt = torch.optim.LBFGS([w, b], max_iter=100, line_search_fn="strong_wolfe")
+
+    def closure():
+        opt.zero_grad()
+        z = torch.where(early, x @ w + b, torch.tensor(-1e4, dtype=torch.float64))
+        stay = torch.nn.functional.logsigmoid(-z).cumsum(1)
+        reach = torch.cat([torch.zeros_like(stay[:, :1]), stay[:, :-1]], 1).exp()
+        stop = (reach * torch.sigmoid(z) * (right - lam * cost)).sum(1)
+        loss = -(stop + stay[:, -1].exp() * (ok - lam * total)).mean() + pull * ((w - w0) ** 2).sum()
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    return w.detach().numpy(), b.item()
+
+
 def jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
@@ -42,6 +69,7 @@ def main():
         help="grade stops by full answers (never_stop_batch.py --stage free)",
     )
     ap.add_argument("--dense", action="store_true", help="every 2.5%% saved, for the page's chart")
+    ap.add_argument("--refit", action="store_true", help="also refit the policies on the tuning half")
     args = ap.parse_args()
     targets = np.arange(0.025, 0.8001, 0.025) if args.dense else np.array(TARGETS)
 
@@ -101,6 +129,22 @@ def main():
         "Now belief only": [np.where(early, z[:, :, 0], NEVER)],
     }
 
+    exported = [json.loads(p.read_text()) for p in sorted(args.policies.glob("belt_b_qvrs_d_l*.json"))]
+    lambdas = json.loads((args.policies / "report.json").read_text())["lambdas"] if args.refit else []
+
+    def refitted(idx, scratch):
+        out = []
+        for lam, p in zip(lambdas, exported):
+            x = (z - np.array(p["means"])) / np.array(p["stds"])
+            start = (np.zeros(5), -3.0, 1e-4) if scratch else (np.array(p["weights"]), p["intercept"], 1e-3)
+            w, b = refit(x[idx], early[idx], right[idx], cost[idx], ok[idx], total[idx], lam, *start)
+            out.append(np.where(early, x @ w + b, NEVER))
+        return out
+
+    if args.refit:
+        rules["BELT-B refit, scratch"] = lambda idx: refitted(idx, True)
+        rules["BELT-B refit, pulled"] = lambda idx: refitted(idx, False)
+
     def run(score, threshold, idx):
         hit = mask[idx] & (score[idx] >= threshold)
         stop, k, a = hit.any(1), hit.argmax(1), np.arange(len(idx))
@@ -128,6 +172,7 @@ def main():
         one, two = np.flatnonzero(half), np.flatnonzero(~half)
         for a, b in ((one, two), (two, one)):
             for j, family in enumerate(rules.values()):
+                family = family(a) if callable(family) else family
                 for g, target in enumerate(targets):
                     t, _, s = max(((*tune(s, a, target), s) for s in family), key=lambda x: x[1])
                     y, c = run(s, t, b)
