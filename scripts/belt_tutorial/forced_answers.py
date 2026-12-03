@@ -22,6 +22,7 @@ from pathlib import Path
 from omegaconf import OmegaConf
 from transformers import AutoTokenizer
 
+from thinkbooster.belt.blocks import block_count, ends_on_block
 from thinkbooster.evaluation.exact_match import EvaluatorExactMatch
 
 # No opening brace: the tokenizer merges "{" with a following backslash, so a
@@ -100,6 +101,24 @@ def forced_content(text):
     return boxed_content(text[1:]) if text.startswith("{") else None
 
 
+def tail_decisions(sample, steps, tokenizer, after=128, stride=4):
+    """Every ``stride``-th block end after BELT's last decision block.
+
+    BELT makes no decision past block 128, but a token cap can still cut there.
+    """
+    out, last = [], after
+    for k in range(1, int(sample.get("reasoning_steps") or 0) + 1):
+        if k <= after // 2:
+            continue  # a step is at most one or two blocks
+        prefix = "".join(steps[:k])
+        block = block_count(prefix)
+        if block > last and block % stride == 0 and ends_on_block(prefix):
+            last = block
+            tokens = len(tokenizer.encode(prefix, add_special_tokens=False))
+            out.append({"step": k, "block": block, "prefix_tokens": tokens})
+    return out
+
+
 def prompt_text(config, question):
     template = config.dataset.get("prompt_template") or "{question}"
     return template.format(question=question) if "{question}" in template else question
@@ -138,6 +157,11 @@ def main():
         action="store_true",
         help="Regrade the answers already in --out instead of generating them",
     )
+    parser.add_argument(
+        "--tail",
+        action="store_true",
+        help="Force answers after block 128 only, where BELT makes no decisions",
+    )
     args = parser.parse_args()
 
     if args.regrade:
@@ -154,7 +178,7 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(
         config.model.model_path, revision=config.model.get("revision")
     )
-    jobs = []
+    jobs, prefix_tokens = [], {}
     for sample in samples:
         chat = [{"role": "user", "content": prompt_text(config, sample["question"])}]
         head = tokenizer.apply_chat_template(
@@ -165,11 +189,15 @@ def main():
             s if isinstance(s, str) else (s.get("raw_text") or s.get("text") or "")
             for s in sample["steps"]
         ]
-        for k, decision in enumerate(
-            (sample.get("metadata") or {}).get("decisions") or []
-        ):
+        decisions = (sample.get("metadata") or {}).get("decisions") or []
+        start = 0
+        if args.tail:
+            start = len(decisions)
+            decisions = tail_decisions(sample, steps, tokenizer)
+        for k, decision in enumerate(decisions, start):
             prefix = "".join(steps[: decision["step"]])
             jobs.append((sample["index"], k, head + prefix + FORCE_SUFFIX))
+            prefix_tokens[sample["index"], k] = decision["prefix_tokens"]
 
     llm = LLM(
         model=config.model.model_path,
@@ -203,6 +231,7 @@ def main():
             {
                 "index": index,
                 "decision": k,
+                "prefix_tokens": prefix_tokens[index, k],
                 "forced_answer": answer,
                 "closed": closed,
                 # Charged tokens end at the closing brace, as if decoding had
