@@ -327,7 +327,9 @@ def features_then_free_backbone(state_fn, rows, t0):
                 state_fn.prefetch([(r["prompt_ids"], r["completion_ids"][:last_end])])
             for entry in state_fn._store[state_fn._prompt_key(r["prompt_ids"])]:
                 entry[1] = entry[1].cpu()
-    state_fn.provider.model = None
+    # Other objects still refer to the backbone, so empty its tensors in place.
+    for tensor in (*state_fn.provider.model.parameters(), *state_fn.provider.model.buffers()):
+        tensor.data = torch.empty(0, dtype=tensor.dtype)
     gc.collect()
     torch.cuda.empty_cache()
     log(stage="features", seconds=round(time.time() - t0),
