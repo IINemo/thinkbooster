@@ -59,15 +59,11 @@ def grade_all(pairs, answer_format, data_name, seconds=10, workers=16):
     todo = list(dict.fromkeys(pairs))
     results = {}
     ctx = mp.get_context("fork")
+    _init_worker(answer_format, data_name)  # every forked process inherits it
     while todo:
         # One process per pair: a comparison interrupted by its time limit leaves the
         # worker unable to parse later formulas, which then all count as wrong.
-        pool = ctx.Pool(
-            workers,
-            initializer=_init_worker,
-            initargs=(answer_format, data_name),
-            maxtasksperchild=1,
-        )
+        pool = ctx.Pool(workers, maxtasksperchild=1)
         pending = [(pair, pool.apply_async(_grade_one, (pair,))) for pair in todo]
         todo = []
         broken = False
