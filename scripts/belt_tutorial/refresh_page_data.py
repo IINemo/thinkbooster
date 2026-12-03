@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from numeric_grade import minerva_correct
 
 DATA = Path(__file__).resolve().parents[2] / "reports" / "belt_tutorial"
 
@@ -40,6 +41,10 @@ def main():
             tail.setdefault(r["index"], []).append(r)
         sub = [r for r in runs if r["ds"] == ds]
         for r in sub:
+            if ds == "minerva":
+                r["ok"] = int(minerva_correct(r["ans"], r["gold"], r["ok"]))
+                for f in [forced[r["i"], k] for k in range(len(r["p"]))] + tail.get(r["i"], []):
+                    f["correct"] = minerva_correct(f["forced_answer"], r["gold"], f["correct"])
             for k, p in enumerate(r["p"]):
                 f = forced[r["i"], k]
                 p[6:9] = int(f["correct"]), f["forced_answer"][:28], int(f["forced_tokens"])

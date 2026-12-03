@@ -508,6 +508,20 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 - The Qwen3.6 benchmark runs of 2026-12-01 used the old forced-answer prompt,
   and their four AIME runs failed at engine start: rerun before reporting.
 
+### Why BELT only ties the token cap on Minerva Math
+
+- Long Minerva runs mostly end wrong: 64% of the reasoning tokens go to such runs
+  (MATH-500: 28%), so a token cap rarely costs a correct answer.
+- The Now belief barely tells when the answer becomes right within a run (AUROC
+  0.57, MATH-500 0.88). Likely cause, untested: the probe was trained on
+  competition maths with integer answers.
+- The exact-match grader (Qwen2.5-Math's) rejects rounded numbers (48.3 for 48)
+  and accepts 1e-6 for 1e-8. `numeric_grade.py` compares Minerva numbers within
+  1%; thinking to the end goes from 44.1% to 51.1%. `refresh_page_data.py` and
+  `price_frontier.py` use it for Minerva only; the shared evaluator is unchanged.
+- With it BELT-B still ties the cap and BELT-H is 1 to 2 points lower at 30-40%
+  saving, within noise (this replaces the "2-3 points lower" above).
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed

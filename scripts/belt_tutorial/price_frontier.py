@@ -29,6 +29,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from numeric_grade import minerva_correct
 
 DATA = Path(__file__).resolve().parents[2] / "reports" / "belt_tutorial"
 TARGETS = (0.1, 0.2, 0.3, 0.4, 0.5)
@@ -68,6 +69,12 @@ def main():
         for line in args.tail.read_text().splitlines():
             row = json.loads(line)
             tail.setdefault(row["index"], []).append(row)
+    if args.dataset == "minerva":
+        gold = {r["i"]: r["gold"] for r in runs}
+        for row in [*forced.values(), *(t for rows in tail.values() for t in rows)]:
+            row["correct"] = minerva_correct(
+                row["forced_answer"], gold[row["index"]], row["correct"]
+            )
     n = len(runs)
     m = max(len(r["p"]) + len(tail.get(r["i"], [])) for r in runs)
     early = np.zeros((n, m), bool)  # BELT's own decision points
