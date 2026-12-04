@@ -38,6 +38,9 @@ h2 { font-size: 28px; font-weight: 800; line-height: 1.15; letter-spacing: -.015
 p { margin: 8px 0 0; max-width: 68ch; }
 a { color: inherit; }
 .lead { max-width: none; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 24px; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.seg:empty, .mind:empty { display: none; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 20px; font-size: 14px; margin-bottom: 6px; }
 .key { white-space: nowrap; font-weight: 600; }
 .key::before { content: ""; display: inline-block; width: 18px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
@@ -116,15 +119,16 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 </head>
 <body>
 <main>
-<h1>Stop thinking once the answer is there</h1>
-<p class="lead">Each row is one maths question. Qwen3.6-35B thinks from left to right, and the colour shows whether its answer would be right if it stopped there.</p>
+<div class="top"><h1>Stop thinking once the answer is there</h1>
+<div class="picks"><div class="seg" id="model" role="group" aria-label="Model"></div><div class="seg" id="set" role="group" aria-label="Questions"></div></div></div>
+<p class="lead">Each row is one maths question. <span id="llm"></span> thinks from left to right, and the colour shows whether its answer would be right if it stopped there.</p>
 
 <div class="bar">
   <button class="play" id="play">Play</button>
   <div class="seg" id="method" role="group" aria-label="Who decides where to stop">
     <button data-m="belt" aria-pressed="true">BELT</button>
     <button data-m="cap" aria-pressed="false">Fixed limit</button>
-    <button data-m="ent" aria-pressed="false">Answer entropy</button>
+    <button data-m="ent" aria-pressed="false"></button>
   </div>
   <div class="slide"><label for="save">Stop sooner</label><input id="save" type="range" min="0" max="70" step="1" list="own"><datalist id="own"></datalist></div>
   <div class="score" aria-live="polite">
@@ -147,13 +151,13 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
     <h3><span id="name"></span><span><button id="prev" aria-label="Previous question">‹</button><button id="next" aria-label="Next question">›</button></span></h3>
     <div class="ask" id="ask" tabindex="0"></div>
     <div class="two" id="two"></div>
-    <p class="small">Its answer at every possible stop. Click one to read the thinking there.</p>
+    <p class="small">Its answer at every possible stop. Click one to stop there.</p>
     <div class="chips" id="chips"></div>
     <div class="mind" id="mind" tabindex="0"></div>
   </section>
 </div>
 
-<h2 id="finding">On AIME 2025, BELT keeps its accuracy the longest</h2>
+<h2 id="finding"></h2>
 <p>Points of accuracy lost as more thinking is skipped. Higher is better.</p>
 <div class="keys" id="keys"></div>
 <div class="fig" id="fig"><svg id="lines" role="img" aria-label="Accuracy change against thinking saved"></svg><div class="tip" id="tip"></div></div>
@@ -178,9 +182,9 @@ print(r.choices[0].tts_metadata["belt"])  # thinking_tokens, stopped_early</code
 
 <h2>Details</h2>
 <details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states after every fourth paragraph of thinking. It estimates whether the answer is right now, whether it would be right at the end, and whether it would still change. A policy turns those estimates into stop or continue. This is BELT-B, which the rows above and the server use. BELT-H decides from the probe’s full hidden state instead. The language model itself is not changed.</p></details>
-<details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy asks for a trial answer and stops when the model is sure of it. Same answer again stops when the trial answer repeats. Both pay for their trial answers.</p></details>
-<details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. Thinking was limited to 16,384 tokens. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over 20 splits.</p></details>
-<details><summary>All results, with MATH-500 and Minerva</summary><p>MATH-500 is easier: BELT-B is about level with answer entropy, and at 60% saved it loses 0.8 points where a fixed limit loses 4.1. On Minerva all methods are about level. On AIME, the gap between BELT-B and answer entropy is clearly larger than the noise only around 40% saved.</p><div class="scroll" id="table"></div></details>
+<details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy (or confidence) asks for a trial answer and stops when the model is sure of it. Same answer again stops when the trial answer repeats. Both pay for their trial answers.</p></details>
+<details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over random splits. <span id="note"></span></p></details>
+<details><summary>All results, with the other benchmarks</summary><p id="others"></p><div class="scroll" id="table"></div></details>
 </main>
 <script>/*KATEX*/</script>
 <script>
@@ -201,45 +205,63 @@ const rich = s => s.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\[[^]+?\\\]|\\\([^]+?\\\
   return tex(two ? part.slice(2, -2) : part.slice(1, -1), part.startsWith("$$") || part.startsWith("\\["));
 }).join("");
 
-// Questions ordered by when the right answer is there for good: the strips form a staircase.
-const Q = D.questions;
-for (const q of Q) {
-  let k = q.stops.length;
-  if (q.ok) while (k > 0 && q.stops[k - 1].ok) k--;
-  q.settled = q.ok ? (k < q.stops.length ? q.stops[k].t : q.T) : 1e6 + q.T;
-}
-Q.sort((a, b) => a.settled - b.settled);
-const TOTAL = Q.reduce((s, q) => s + q.T, 0), FULL = Q.reduce((s, q) => s + q.ok, 0), MAX = Math.max(...Q.map(q => q.T));
 const SCORE = {belt: s => s.belt, cap: s => s.t, ent: s => s.ent};
+const state = {model: 0, set: 0, method: "belt", save: 0, q: 0, look: null, clock: Infinity};
+const M = () => D.models[state.model], S = () => M().sets[state.set];
+const WHO = () => ({belt: "BELT", cap: "Fixed limit", ent: M().ent});
+let Q, TOTAL, FULL, MAX, LEVELS, start, startSaved;
 
 const cutAt = (method, threshold) => Q.map(q => q.stops.findIndex(s => SCORE[method](s) != null && SCORE[method](s) >= threshold));
-// Answer entropy also pays for the trial answers it asked for on the way.
+// A trial answer is not free: "ent" also pays for those it asked for on the way.
 const spent = (cuts, method) => Q.reduce((sum, q, i) => {
   const asked = method === "ent" ? (cuts[i] < 0 ? q.stops : q.stops.slice(0, cuts[i] + 1)).reduce((n, s) => n + s.ask, 0) : 0;
   return sum + asked + (cuts[i] < 0 ? q.T : q.stops[cuts[i]].t);
 }, 0);
-const LEVELS = {};
-for (const m in SCORE) {
-  const values = [...new Set(Q.flatMap(q => q.stops.map(SCORE[m]).filter(v => v != null)))].sort((a, b) => b - a);
-  LEVELS[m] = [Infinity, ...values].map(v => { const cuts = cutAt(m, v); return {cuts, saved: 100 * (1 - spent(cuts, m) / TOTAL)}; });
+// Position on a row, 0 to 1: tokens, or the share of that question's own thinking.
+const pos = (q, t) => t / (S().share ? q.T : MAX);
+function load() {
+  Q = S().questions;
+  MAX = Math.max(...Q.map(q => q.T));
+  // Ordered by when the right answer is there for good: the rows form a staircase.
+  for (const q of Q) {
+    let k = q.stops.length;
+    if (q.ok) while (k > 0 && q.stops[k - 1].ok) k--;
+    q.settled = q.ok ? pos(q, k < q.stops.length ? q.stops[k].t : q.T) : 2 + pos(q, q.T);
+  }
+  Q.sort((a, b) => a.settled - b.settled);
+  TOTAL = Q.reduce((s, q) => s + q.T, 0);
+  FULL = Q.reduce((s, q) => s + q.ok, 0);
+  LEVELS = {};
+  for (const m in SCORE) {
+    const values = [...new Set(Q.flatMap(q => q.stops.map(SCORE[m]).filter(v => v != null)))].sort((a, b) => b - a);
+    LEVELS[m] = [Infinity, ...values].map(v => { const cuts = cutAt(m, v); return {cuts, saved: 100 * (1 - spent(cuts, m) / TOTAL)}; });
+  }
+  start = cutAt("belt", 0);
+  startSaved = 100 * (1 - spent(start) / TOTAL);
+  Object.assign(state, {method: "belt", save: Math.round(startSaved), q: 0, look: null});
+  $("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
+  $("llm").textContent = M().name;
+  $("note").textContent = M().note;
+  $("method").querySelector("[data-m=ent]").textContent = M().ent;
+  $("finding").textContent = S().finding;
+  const tabs = (id, list, on) => { $(id).innerHTML = list.length < 2 ? "" : list.map((x, i) => `<button data-i="${i}" aria-pressed="${i === on}">${esc(x.name)}</button>`).join(""); };
+  tabs("model", D.models, state.model);
+  tabs("set", M().sets, state.set);
 }
-const start = cutAt("belt", 0), startSaved = 100 * (1 - spent(start) / TOTAL);
-const state = {method: "belt", save: Math.round(startSaved), q: 0, look: null, clock: Infinity};
 const cuts = () => state.method === "belt" && state.save === Math.round(startSaved) ? start
   : LEVELS[state.method].reduce((a, b) => Math.abs(b.saved - state.save) < Math.abs(a.saved - state.save) ? b : a).cuts;
 
-$("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
 const svg = $("rows");
 let H = 16;
 function drawRows() {
-  const W = svg.clientWidth, L = 42, R = 26, now = cuts(), x = t => L + (W - L - R) * t / MAX;
+  const W = svg.clientWidth, L = 42, R = 26, now = cuts(), x = p => L + (W - L - R) * p;
   H = matchMedia("(max-width:900px)").matches ? 22 : 16;
   const height = Q.length * H + 26, clock = state.clock;
   svg.setAttribute("height", height);
   svg.setAttribute("viewBox", `0 0 ${W} ${height}`);
   svg.innerHTML = Q.map((q, i) => {
-    const y = i * H, stop = now[i] < 0 ? q.T : q.stops[now[i]].t, end = Math.min(stop, clock);
-    const t = [0, ...q.stops.map(s => s.t), q.T], edges = [0, ...t.slice(1).map((v, k) => (v + t[k]) / 2), q.T];
+    const y = i * H, stop = pos(q, now[i] < 0 ? q.T : q.stops[now[i]].t), end = Math.min(stop, clock);
+    const t = [0, ...q.stops.map(s => s.t), q.T].map(v => pos(q, v)), edges = [0, ...t.slice(1).map((v, k) => (v + t[k]) / 2), pos(q, q.T)];
     const ok = [0, ...q.stops.map(s => s.ok), q.ok];
     for (let k = ok.length - 1; k > 0; k--) if (ok[k] === ok[k - 1]) { ok.splice(k, 1); edges.splice(k, 1); }
     let bars = "";
@@ -253,7 +275,8 @@ function drawRows() {
     return `<g class="r${i === state.q ? " on" : ""}" data-i="${i}" tabindex="${i === state.q ? 0 : -1}" role="button" aria-label="Question ${i + 1}, ${ok1 ? "right" : "wrong"} answer">`
       + `<rect class="hit" x="0" y="${y}" width="${W}" height="${H}" fill="transparent"/><text class="lab" x="${L - 6}" y="${y + H / 2 + 4.5}" text-anchor="end">Q${i + 1}</text>${bars}${mark}`
       + (done ? `<text x="${W - R + 8}" y="${y + H / 2 + 5}" style="fill:${css(ok1 ? "right" : "soft")};font-weight:700">${ok1 ? "✓" : "✗"}</text>` : "") + `</g>`;
-  }).join("") + (W < 420 ? [0, 16000] : [0, 4000, 12000, 16000]).map((t, k) => `<text x="${x(t)}" y="${height - 6}" text-anchor="${k ? "middle" : "start"}">${k ? num(t) : "0"}</text>`).join("") + `<text x="${x(MAX / 2)}" y="${height - 6}" text-anchor="middle">thinking tokens</text>`;
+  }).join("") + (S().share ? [[0, "0%"], [.5, "share of its full thinking"], [1, "100%"]]
+    : [[0, "0"], [.5, "thinking tokens"], ...(W < 420 ? [16] : [4, 12, 16]).map(k => [1000 * k / MAX, num(1000 * k)])]).map(([p, label]) => `<text x="${x(p)}" y="${height - 6}" text-anchor="${p ? "middle" : "start"}">${label}</text>`).join("");
 }
 function drawScore() {
   const now = cuts(), right = Q.reduce((s, q, i) => s + (now[i] < 0 ? q.ok : q.stops[now[i]].ok), 0);
@@ -261,19 +284,19 @@ function drawScore() {
   $("s2").textContent = `${right} of ${Q.length} right`;
   $("s3").textContent = `${FULL} with full thinking`;
   $("save").value = state.save;
-  $("who").textContent = {belt: "BELT", cap: "Fixed limit", ent: "Answer entropy"}[state.method];
+  $("who").textContent = WHO()[state.method];
   for (const b of $("method").children) b.setAttribute("aria-pressed", b.dataset.m === state.method);
 }
 const result = (title, a, ok, t) => `<div>${title}<b>${a ?? "no answer"}<i class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"}</i></b>${num(t)} tokens</div>`;
 function drawOne() {
   const q = Q[state.q], cut = cuts()[state.q], k = state.look ?? cut, s = q.stops[k];
-  const who = {belt: "With BELT", cap: "Fixed limit", ent: "Answer entropy"}[state.method];
-  $("name").textContent = `Question ${state.q + 1} (AIME ${q.n.replace("-", ", problem ")})`;
+  const who = state.method === "belt" ? "With BELT" : WHO()[state.method];
+  $("name").textContent = `Question ${state.q + 1}${q.n ? ` (${q.n})` : ""}`;
   $("ask").innerHTML = rich(q.q);
   $("two").innerHTML = (s ? result(state.look == null ? who : "Stopped here", s.a, s.ok, s.t) : result(who, q.a, q.ok, q.T)) + result("Full thinking", q.a, q.ok, q.T);
   $("chips").innerHTML = q.stops.map((s, i) => `<button class="${s.ok ? "y" : ""}${cut >= 0 && i > cut ? " late" : ""}${i === cut ? " cut" : i === k ? " here" : ""}" data-k="${i}" aria-label="Stop after ${num(s.t)} tokens: ${s.a ?? "no answer"}, ${s.ok ? "right" : "wrong"}">${s.a ?? "–"}</button>`).join("");
   const free = state.look == null ? "" : ` class="try"`;
-  $("mind").innerHTML = s
+  $("mind").innerHTML = !q.stops.some(s => s.pre) ? "" : s
     ? `${rich(s.pre)}<hr${free}><em${free}>${state.look == null ? "Stops here" : "If it stopped here"}: ${num(q.T - s.t)} tokens saved</em><div class="gone">${rich(s.post)} …</div>`
     : `It keeps thinking to the end here: no stop was safe enough.`;
   const hr = $("mind").querySelector("hr");
@@ -294,7 +317,7 @@ $("chips").onclick = e => { const b = e.target.closest("button"); if (b) { const
 $("save").oninput = e => { state.save = +e.target.value; state.look = null; halt(); draw(); };
 $("method").onclick = e => { const b = e.target.closest("button"); if (b) { if (b.dataset.m === "belt" && state.method === "belt") state.save = Math.round(startSaved); state.method = b.dataset.m; state.look = null; halt(); draw(); } };
 $("play").onclick = () => {
-  const run = ++playing, t0 = performance.now(), last = Math.max(...cuts().map((c, i) => c < 0 ? Q[i].T : Q[i].stops[c].t));
+  const run = ++playing, t0 = performance.now(), last = Math.max(...cuts().map((c, i) => pos(Q[i], c < 0 ? Q[i].T : Q[i].stops[c].t)));
   const step = t => {
     if (run !== playing) return;
     state.clock = last * (t - t0) / 6000;
@@ -305,16 +328,15 @@ $("play").onclick = () => {
   requestAnimationFrame(step);
 };
 const rowsRO = new ResizeObserver(drawRows);
-rowsRO.observe(svg.parentElement);
 
 // Comparison chart
-const LINE = {belt: "BELT-B", belth: "BELT-H", entropy: "Answer entropy", repeat: "Same answer again", cap: "Fixed limit"};
+const LINE = {belt: "BELT-B", belth: "BELT-H", entropy: "", repeat: "Same answer again", cap: "Fixed limit"};
 const upTo = 60;
-const F = D.frontier;
-$("keys").innerHTML = Object.entries(LINE).map(([k, v]) => `<span class="key ln" style="--c:${k === "belth" ? "repeating-linear-gradient(90deg, var(--belt) 0 4px, transparent 4px 7px)" : css(k)}">${v}</span>`).join("");
+const lineNames = (m = M()) => ({...LINE, entropy: m.ent});
 let geo;
 function drawLines() {
-  const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = F[0], m = {l: 52, r: 16, t: 14, b: 44};
+  $("keys").innerHTML = Object.entries(lineNames()).map(([k, v]) => `<span class="key ln" style="--c:${k === "belth" ? "repeating-linear-gradient(90deg, var(--belt) 0 4px, transparent 4px 7px)" : css(k)}">${v}</span>`).join("");
+  const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = S().chart, m = {l: 52, r: 16, t: 14, b: 44};
   const pts = k => [[0, 0], ...f.lines[k].filter(p => p[0] <= upTo + 1)];
   const low = Math.min(...Object.keys(LINE).flatMap(k => pts(k).map(p => p[1])));
   const step = [1, 2, 5, 10, 20].find(v => -low / v <= 5), bottom = Math.floor(low / step) * step, top = Math.max(0.5, ...Object.keys(LINE).flatMap(k => pts(k).map(p => p[1])));
@@ -334,16 +356,27 @@ $("fig").onpointerdown = $("fig").onpointermove = e => {
   const tip = $("tip"), hair = $("hair");
   hair.style.display = tip.style.display = "block";
   hair.setAttribute("x1", x(at)); hair.setAttribute("x2", x(at));
-  tip.innerHTML = `<b>${Math.round(at)}% saved</b><br>` + Object.entries(LINE).map(([k, v]) => `${v}: ${value(k) > 0 ? "+" : value(k) < 0 ? "−" : ""}${Math.abs(value(k)).toFixed(1)}`).join("<br>");
+  tip.innerHTML = `<b>${Math.round(at)}% saved</b><br>` + Object.entries(lineNames()).map(([k, v]) => `${v}: ${value(k) > 0 ? "+" : value(k) < 0 ? "−" : ""}${Math.abs(value(k)).toFixed(1)}`).join("<br>");
   tip.style.left = (x(at) > tip.offsetWidth + 64 ? x(at) - tip.offsetWidth - 12 : x(at) + 12) + "px"; tip.style.bottom = "72px";
 };
 $("fig").onpointerleave = e => { if (e.pointerType === "touch") return; $("hair").style.display = $("tip").style.display = "none"; };
-$("table").innerHTML = F.map(f => {
+$("table").innerHTML = D.models.flatMap(m => m.all.map(f => ({...f, m}))).map(f => {
   const at = [20, 30, 40, 50, 60], value = (k, v) => f.lines[k].reduce((a, b) => Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a)[1];
-  return `<table><thead><tr><th>${esc(f.name)}, ${f.acc}%</th>${at.map(v => `<th>${v}% saved</th>`).join("")}</tr></thead><tbody>${Object.entries(LINE).map(([k, n]) => `<tr><th>${n}</th>${at.map(v => `<td>${value(k, v).toFixed(1).replace(/^-0\.0$/, "0.0").replace("-", "−")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  return `<table><thead><tr><th>${esc(f.m.name)}, ${esc(f.name)}, ${f.acc}%</th>${at.map(v => `<th>${v}% saved</th>`).join("")}</tr></thead><tbody>${Object.entries(lineNames(f.m)).map(([k, n]) => `<tr><th>${n}</th>${at.map(v => `<td>${value(k, v).toFixed(1).replace(/^-0\.0$/, "0.0").replace("-", "−")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }).join("");
+$("others").textContent = D.models.map(m => m.others).join(" ");
 const lineRO = new ResizeObserver(drawLines);
-if (F.length) lineRO.observe($("fig"));
+const choose = (key, e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  halt();
+  if (key === "model") state.set = 0;
+  state[key] = +b.dataset.i;
+  load(); draw(); drawLines();
+  $(key).children[state[key]].focus();
+};
+$("model").onclick = e => choose("model", e);
+$("set").onclick = e => choose("set", e);
 
 for (const c of document.querySelectorAll(".code")) {
   const b = document.createElement("button");
@@ -351,7 +384,10 @@ for (const c of document.querySelectorAll(".code")) {
   b.onclick = () => navigator.clipboard.writeText(c.querySelector("code").textContent).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }).catch(() => {});
   c.append(b);
 }
+load();
 draw();
+rowsRO.observe(svg.parentElement);
+lineRO.observe($("fig"));
 }
 </script>
 </body>

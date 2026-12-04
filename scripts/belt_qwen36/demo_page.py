@@ -5,8 +5,10 @@ thinking could stop, the answer the model gives there, BELT's stop score and the
 around it. The page only replays these recorded answers. The chart below it comes from
 ``heldout_frontier.py --free --confidence --dense --hidden ... --policies-h ...``.
 
-    python demo_page.py --run <eval>/runs/aime2025/natural/seed1 --tokenizer tokenizer.json \\
-        --katex katex.min.js --frontier "AIME 2025=aime.json" "MATH-500=math.json"
+    python demo_page.py --tokenizer tokenizer.json --katex katex.min.js \\
+        --set "AIME 2025=<eval>/runs/aime2025/natural/seed1=aime.json" --table "MATH-500=math.json"
+
+``--extra`` adds another model from a prepared file; ``--out`` then writes the page elsewhere.
 """
 
 import argparse
@@ -55,26 +57,16 @@ def jsonl(path):
     return [json.loads(x) for x in path.read_text().splitlines()]
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--run", type=Path, required=True)
-    ap.add_argument("--tokenizer", required=True)
-    ap.add_argument("--katex", type=Path, required=True)
-    ap.add_argument("--policy", type=Path, default=REPO / "examples" / "belt-policy-qwen36.json")
-    ap.add_argument("--frontier", nargs="+", default=[])
-    args = ap.parse_args()
-
-    tok = Tokenizer.from_file(args.tokenizer)
-    policy = json.loads(args.policy.read_text())
-    rows = {r["index"]: r for r in jsonl(args.run / "rows.jsonl")}
-    trial = {(f["index"], f["decision"]): f for f in jsonl(args.run / "confidence.jsonl")}
+def questions(run, tok, policy, label):
+    rows = {r["index"]: r for r in jsonl(run / "rows.jsonl")}
+    trial = {(f["index"], f["decision"]): f for f in jsonl(run / "confidence.jsonl")}
     free = {}
     for name in ("free.jsonl", "free_tail.jsonl"):
-        for f in jsonl(args.run / name):
+        for f in jsonl(run / name):
             free.setdefault(f["index"], []).append(f)
 
     questions = []
-    for s in json.loads((args.run / "results.json").read_text()):
+    for s in json.loads((run / "results.json").read_text()):
         i, ids, decisions = s["index"], rows[s["index"]]["completion_ids"], s["metadata"]["decisions"]
         stops = []
         for f in sorted(free.get(i, []), key=lambda f: f["decision"]):
@@ -91,7 +83,7 @@ def main():
                 "post": clip(tok.decode(ids[end : end + 300]), 260, end=False),
             })
         questions.append({
-            "n": f"{'I' if i < 15 else 'II'}-{i % 15 + 1}",
+            "n": f"{label}, problem {i + 1}",
             "q": s["question"],
             "gold": s["gold_answer"],
             "T": s["thinking_tokens"],
@@ -101,21 +93,57 @@ def main():
             "stops": stops,
         })
 
-    frontier = []
-    for item in args.frontier:
-        name, path = item.split("=", 1)
-        r = json.loads(Path(path).read_text())
-        frontier.append({
-            "name": name, "acc": round(100 * r["accuracy"], 1), "problems": r["problems"], "runs": r["chains"],
-            "lines": {short_name: [[round(p["saved"], 1), round(p["change"], 2)] for p in r["rules"][rule]]
-                      for rule, short_name in LINES.items()},
-        })
+    return questions
 
-    data = json.dumps({"questions": questions, "frontier": frontier}, separators=(",", ":"), ensure_ascii=False)
+
+def frontier(name, path):
+    r = json.loads(Path(path).read_text())
+    return {"name": name, "acc": round(100 * r["accuracy"], 1),
+            "lines": {line: [[round(p["saved"], 1), round(p["change"], 2)] for p in r["rules"][rule]]
+                      for rule, line in LINES.items()}}
+
+
+def finding(f):
+    """A heading the chart supports: BELT-B above every other method at 30, 40 and 50% saved."""
+    def at(line, saved):
+        return min(f["lines"][line], key=lambda p: abs(p[0] - saved))[1]
+
+    best = all(at("belt", v) > at(line, v) for v in (30, 40, 50) for line in ("entropy", "repeat", "cap"))
+    return f"On {f['name']}, BELT keeps its accuracy the longest" if best else f"BELT and other ways to stop on {f['name']}"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--set", nargs="+", required=True, help="name=run folder=frontier file")
+    ap.add_argument("--table", nargs="+", default=[], help="name=frontier file, shown in the table only")
+    ap.add_argument("--tokenizer", required=True)
+    ap.add_argument("--katex", type=Path, required=True)
+    ap.add_argument("--policy", type=Path, default=REPO / "examples" / "belt-policy-qwen36.json")
+    ap.add_argument("--extra", nargs="+", type=Path, default=[])
+    ap.add_argument("--out", type=Path, default=PAGE / "index.html")
+    args = ap.parse_args()
+
+    tok, policy = Tokenizer.from_file(args.tokenizer), json.loads(args.policy.read_text())
+    sets, results = [], []
+    for item in args.set:
+        name, run, path = item.split("=")
+        f = frontier(name, path)
+        results.append(f)
+        sets.append({"name": name, "finding": finding(f), "chart": f, "questions": questions(Path(run), tok, policy, name)})
+    results += [frontier(*item.split("=")) for item in args.table]
+    models = [{
+        "name": "Qwen3.6-35B", "ent": "Answer entropy", "sets": sets, "all": results,
+        "note": "Qwen3.6-35B could think for at most 16,384 tokens.",
+        "others": "Qwen3.6-35B: on MATH-500, BELT-B is about level with answer entropy, and at 60% saved it loses "
+        "0.8 points where a fixed limit loses 4.1. On Minerva all methods are about level. On AIME 2025, the gap "
+        "between BELT-B and answer entropy is clearly larger than the noise only around 40% saved.",
+    }]
+    models += [json.loads(p.read_text()) for p in args.extra]
+    data = json.dumps({"models": models}, separators=(",", ":"), ensure_ascii=False)
     page = (PAGE / "template.html").read_text()
     page = page.replace("/*KATEX*/", args.katex.read_text()).replace('"DATA"', data.replace("</", "<\\/"))
-    (PAGE / "index.html").write_text(page)
-    print(f"{len(questions)} questions, {len(page) // 1024} KB")
+    args.out.write_text(page)
+    print(f"{args.out}: {[(m['name'], len(m['sets'])) for m in models]}, {len(page) // 1024} KB")
 
 
 if __name__ == "__main__":
