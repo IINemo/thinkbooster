@@ -575,7 +575,7 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   about level, are in a table under Details.
 - BELT's setting in the demo and in serving is the middle of the 17 fitted policies at its
   own threshold (`examples/belt-policy-qwen36.json`), not tuned on the benchmarks. Replayed
-  on all runs: AIME 36% saved, 0.0 points; MATH-500 61%, -1.0; Minerva 57%, -2.6.
+  on all runs: AIME 36% saved, 0.0 points; MATH-500 61%, -1.0; Minerva 57%, -3.4.
 - New baselines (`answer_confidence.py`, `heldout_frontier.py --confidence`): ThinkBooster's
   entropy and perplexity of a trial answer, and the same trial answer repeated. They pay for
   their trial answers. Answer entropy is a strong baseline: on AIME, BELT-B is ahead of it by
