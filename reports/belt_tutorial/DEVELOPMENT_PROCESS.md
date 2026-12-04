@@ -588,6 +588,8 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 
 - The demo page can hold several models and question sets (`demo_page.py --set`, `--extra`).
   The chart heading claims a win only where BELT-B is above every other method.
+- The demo shows the reasoning around a stop in full instead of in a scrolling box, long
+  formulas wrap, and drawing code in a question becomes "(figure not shown)".
 - More hard benchmarks for Qwen3.6, chosen before any result: AIME 2026, HMMT February 2026
   and HMMT February 2025 (MathArena), 93 problems, 4 runs each, same protocol as AIME 2025.
   All three are reported, whatever they show.

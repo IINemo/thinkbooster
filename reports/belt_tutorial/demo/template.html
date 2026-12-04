@@ -72,9 +72,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .one { background: var(--panel); border-radius: 14px; padding: 18px 20px 20px; }
 .one h3 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.one h3 span:last-child { white-space: nowrap; }
 .one h3 button { border: 0; background: none; width: 40px; height: 36px; border-radius: 8px; font-size: 20px; }
 .one h3 button:hover { background: var(--bg); }
-.ask { margin: 4px 0 14px; font-size: 15px; max-height: 8.2em; overflow: auto; }
+.ask { margin: 4px 0 14px; font-size: 16px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .two div { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--soft); }
 .two b { display: block; font-size: 24px; line-height: 1.2; color: var(--ink); font-weight: 800; white-space: nowrap; }
@@ -88,9 +89,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chips button.y.late { background: color-mix(in srgb, var(--right) 22%, var(--panel)); color: var(--ink); }
 .chips button.here { border-color: var(--ink); }
 .chips button.cut { border-color: var(--belt); }
-.mind { font-size: 14px; line-height: 1.5; margin-top: 14px; background: var(--bg); border-radius: 10px; padding: 12px 14px; height: 190px; overflow: auto; overflow-wrap: anywhere; }
-.mind hr { border: 0; border-top: 3px solid var(--belt); margin: 10px 0 4px; }
+.mind { line-height: 1.55; margin-top: 14px; background: var(--bg); border-radius: 10px; padding: 14px 18px 16px; overflow-wrap: anywhere; }
+.mind hr { border: 0; border-top: 3px solid var(--belt); margin: 12px 0 8px; }
 .mind em { font-style: normal; font-weight: 700; color: var(--belt); display: block; margin-bottom: 6px; }
+.wide { display: block; overflow: auto hidden; }
 .mind hr.try { border-color: var(--ink); } .mind em.try { color: var(--ink); }
 .mind .gone { opacity: .45; }
 math { font-size: 1.05em; }
@@ -112,6 +114,7 @@ th, td { text-align: right; padding: 5px 12px 5px 0; white-space: nowrap; font-w
 th:first-child { text-align: left; } thead th { color: var(--soft); }
 .scroll { overflow-x: auto; }
 @media (prefers-reduced-motion: reduce) { .play { display: none; } }
+@media (min-width: 901px) { .demo > div { position: sticky; top: 12px; } }
 @media (max-width: 1100px) { .score { margin-left: 0; } }
 @media (max-width: 900px) { .demo { grid-template-columns: minmax(0, 1fr); } .slide { max-width: none; } }
 @media (max-width: 600px) { .seg { width: 100%; } .seg button { flex: 1; padding: 0 6px; } .fig { height: 320px; } pre { font-size: 13px; } .code button { position: static; margin-top: 8px; } }
@@ -149,11 +152,11 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
   </div>
   <section class="one" aria-live="polite">
     <h3><span id="name"></span><span><button id="prev" aria-label="Previous question">‹</button><button id="next" aria-label="Next question">›</button></span></h3>
-    <div class="ask" id="ask" tabindex="0"></div>
+    <div class="ask" id="ask"></div>
     <div class="two" id="two"></div>
     <p class="small">Its answer at every possible stop. Click one to stop there.</p>
     <div class="chips" id="chips"></div>
-    <div class="mind" id="mind" tabindex="0"></div>
+    <div class="mind" id="mind"></div>
   </section>
 </div>
 
@@ -200,10 +203,26 @@ const css = v => `var(--${v})`;
 const tex = (s, display) => {
   try { return katex.renderToString(s, {output: "mathml", displayMode: display}); } catch { return esc(s); }
 };
+// MathML does not wrap: cut a long formula before its relations and after its commas, outside brackets.
+const RELATION = /^(=|<|>|\\(to|rightarrow|implies|iff|equiv|leq?|geq?|approx|Rightarrow|Leftrightarrow|times|cdot|in))$/;
+const long = s => {
+  if (s.length < 24 || /\\(left|begin)\b/.test(s)) return tex(s);
+  let depth = 0;
+  const parts = [""];
+  for (const t of s.match(/\\[a-zA-Z]+|\\[^]|[^]/g)) {
+    if (depth === 0 && (RELATION.test(t) || t === "+") && parts.at(-1).trim()) parts.push("{}");
+    parts[parts.length - 1] += t;
+    if ("{([".includes(t)) depth++;
+    if ("})]".includes(t)) depth--;
+    if (depth === 0 && t === ",") parts.push("");
+  }
+  try { return parts.filter(x => x.trim()).map(x => katex.renderToString(x, {output: "mathml"})).join("\u200b"); } catch { return tex(s); }
+};
 const rich = s => s.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\[[^]+?\\\]|\\\([^]+?\\\))/).map((part, i) => {
   if (i % 2 === 0) return esc(part).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
   const two = part.startsWith("$$") || part.startsWith("\\");
-  return tex(two ? part.slice(2, -2) : part.slice(1, -1), part.startsWith("$$") || part.startsWith("\\["));
+  const display = part.startsWith("$$") || part.startsWith("\\["), src = two ? part.slice(2, -2) : part.slice(1, -1);
+  return display ? `<span class="wide">${tex(src, true)}</span>` : long(src);
 }).join("");
 
 const SCORE = {belt: s => s.belt, cap: s => s.t, ent: s => s.ent};
@@ -303,8 +322,20 @@ function drawOne() {
   $("mind").innerHTML = !q.stops.some(s => s.pre) ? "" : s
     ? `${rich(s.pre)}<hr${free}><em${free}>${state.look == null ? "Stops here" : "If it stopped here"}: ${num(q.T - s.t)} tokens saved</em><div class="gone">${rich(s.post)} …</div>`
     : `It keeps thinking to the end here: no stop was safe enough.`;
-  const hr = $("mind").querySelector("hr");
-  $("mind").scrollTop = hr ? Math.max(0, hr.offsetTop - $("mind").offsetTop - 70) : 0;
+  fit($("ask"));
+  fit($("mind"));
+}
+// What still does not fit (a fraction, a matrix) shrinks a little; on a phone the rest scrolls.
+function fit(box) {
+  const room = box.clientWidth - 2 * parseFloat(getComputedStyle(box).paddingLeft);
+  for (const m of box.querySelectorAll("math")) {
+    const wide = m.getBoundingClientRect().width;
+    if (wide <= room) continue;
+    const span = document.createElement("span");
+    m.replaceWith(span);
+    span.append(m);
+    span.style.cssText = `font-size:${Math.max(.8, room / wide * .97)}em;display:inline-block;max-width:100%;overflow:auto hidden;vertical-align:bottom`;
+  }
 }
 let playing = 0;
 const draw = () => { drawRows(); drawScore(); drawOne(); };

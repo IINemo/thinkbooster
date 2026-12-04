@@ -25,6 +25,10 @@ LINES = {"BELT-B": "belt", "BELT-H": "belth", "answer entropy": "entropy", "answ
          "same answer again": "repeat", "fixed token cap": "cap"}
 
 
+# Drawing code inside a question.
+FIGURE = re.compile(r"\\begin\{(tikzpicture|asy|center)\}.*?\\end\{\1\}|\[asy\].*?\[/asy\]", re.S)
+
+
 def belt_score(policy, beliefs):
     z = policy["intercept"]
     for name, w, m, s in zip(("q", "v", "r", "stability"), policy["weights"], policy["means"], policy["stds"]):
@@ -39,9 +43,10 @@ def short(answer):
     return answer if re.fullmatch(r"-?\d[\d,]*", answer) else None
 
 
-def clip(text, n, end):
-    """About n characters, cut at a paragraph or word."""
-    text = re.sub(r"\n\s*\n", "\n", text)
+def clip(text, n, end, lines=9):
+    """About n characters on at most 9 lines, cut at a paragraph or word."""
+    text = re.sub(r"\n\s*\n", "\n", text).strip()
+    text = "\n".join(text.split("\n")[-lines:] if end else text.split("\n")[:lines])
     if len(text) <= n:
         return text.strip()
     if end:  # keep the end
@@ -80,11 +85,11 @@ def questions(run, tok, policy, label):
                 "ask": t["tokens"],  # what the trial answer behind "ent" cost
                 "ent": round(-t["entropy"], 4) if t["answer"] else None,
                 "pre": clip(tok.decode(ids[max(0, end - 400) : end]), 420, end=True),
-                "post": clip(tok.decode(ids[end : end + 300]), 260, end=False),
+                "post": clip(tok.decode(ids[end : end + 300]), 420, end=False),
             })
         questions.append({
             "n": f"{label}, problem {i + 1}",
-            "q": s["question"],
+            "q": FIGURE.sub("(figure not shown)", s["question"]).strip(),
             "gold": s["gold_answer"],
             "T": s["thinking_tokens"],
             "a": short(s["extracted_answer"]),
