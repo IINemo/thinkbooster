@@ -58,6 +58,12 @@ def clip(text, n, end, lines=9):
     return part[:cut].strip()
 
 
+def written(text):
+    """The written answer, without its tags."""
+    show = lambda m: m[1] if "\n" in m[1] else f"**Answer: {m[1]}**"
+    return re.sub(r"<answer>\s*(.*?)\s*</answer>", show, text or "", flags=re.S).strip()
+
+
 def jsonl(path):
     return [json.loads(x) for x in path.read_text().splitlines()]
 
@@ -79,6 +85,7 @@ def questions(run, tok, policy, label):
             t = trial[i, k]
             stops.append({
                 "t": end,
+                "c": len(tok.decode(ids[:end])),  # where it is in "log"
                 "a": short(f["forced_answer"]),
                 "ok": int(f["correct"]),
                 "belt": round(belt_score(policy, decisions[k]["beliefs"]), 2) if k < len(decisions) else None,
@@ -96,6 +103,8 @@ def questions(run, tok, policy, label):
             "ok": int(s["is_correct"]),
             "closed": int(s["thinking_closed"]),
             "stops": stops,
+            "log": tok.decode(ids[: s["thinking_tokens"]]),
+            "answer": written(rows[i]["answer_text"]),
         })
 
     return questions

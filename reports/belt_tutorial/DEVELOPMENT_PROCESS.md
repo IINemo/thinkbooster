@@ -595,6 +595,11 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 - More hard benchmarks for Qwen3.6, chosen before any result: AIME 2026, HMMT February 2026
   and HMMT February 2025 (MathArena), 93 problems, 4 runs each, same protocol as AIME 2025.
   All three are reported, whatever they show.
+- Under BELT's bar, the demo shows where a fixed limit and answer entropy stop on the same
+  question when every method skips as much thinking overall. On the recorded run at 39% saved:
+  BELT 23 of 30 right, fixed limit 18, answer entropy 23, full thinking 22. A button opens the
+  full recorded reasoning and the final written answer. The answer text after an early stop was
+  not saved, only its short answer.
 
 ## Open items
 
