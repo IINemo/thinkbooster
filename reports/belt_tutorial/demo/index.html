@@ -265,7 +265,9 @@ function load() {
   }
   start = cutAt("belt", 0);
   startSaved = 100 * (1 - spent(start) / TOTAL);
-  Object.assign(state, {method: "belt", save: Math.round(startSaved), q: 0, look: null});
+  // Open on a question that takes several wrong answers before BELT stops on the right one.
+  const telling = Q.findIndex((q, i) => start[i] >= 5 && q.stops[start[i]].ok && q.stops.slice(0, 5).every(s => !s.ok));
+  Object.assign(state, {method: "belt", save: Math.round(startSaved), q: Math.max(0, telling), look: null});
   $("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
   $("llm").textContent = M().name;
   $("what").textContent = S().what;
