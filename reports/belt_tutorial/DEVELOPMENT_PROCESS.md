@@ -571,7 +571,7 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   clickable examples. The slider sets how much thinking to save, not the raw threshold:
   the policy's score swings so widely that a slider on it jumps from never to at once.
   Rows are numbered Q1 to Q30 (not by AIME problem) with a legend above them.
-  The chart shows AIME only; MATH-500 and Minerva, where BELT and answer entropy are
+  The chart shows AIME only, with BELT-B and BELT-H; MATH-500 and Minerva, where BELT and answer entropy are
   about level, are in a table under Details.
 - BELT's setting in the demo and in serving is the middle of the 17 fitted policies at its
   own threshold (`examples/belt-policy-qwen36.json`), not tuned on the benchmarks. Replayed

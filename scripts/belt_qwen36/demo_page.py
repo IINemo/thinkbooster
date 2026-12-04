@@ -3,7 +3,7 @@
 One never-stop Qwen3.6 run of AIME 2025: for every question, each point where the
 thinking could stop, the answer the model gives there, BELT's stop score and the text
 around it. The page only replays these recorded answers. The chart below it comes from
-``heldout_frontier.py --free --confidence --dense``.
+``heldout_frontier.py --free --confidence --dense --hidden ... --policies-h ...``.
 
     python demo_page.py --run <eval>/runs/aime2025/natural/seed1 --tokenizer tokenizer.json \\
         --katex katex.min.js --frontier "AIME 2025=aime.json" "MATH-500=math.json"
@@ -19,7 +19,7 @@ from tokenizers import Tokenizer
 
 REPO = Path(__file__).resolve().parents[2]
 PAGE = REPO / "reports" / "belt_tutorial" / "demo"
-LINES = {"BELT-B": "belt", "answer entropy": "entropy", "answer perplexity": "perplexity",
+LINES = {"BELT-B": "belt", "BELT-H": "belth", "answer entropy": "entropy", "answer perplexity": "perplexity",
          "same answer again": "repeat", "fixed token cap": "cap"}
 
 

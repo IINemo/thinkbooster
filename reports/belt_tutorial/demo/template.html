@@ -23,6 +23,7 @@
   --wrong: light-dark(#c3c8d1, #4a505c);
   --right: light-dark(#2a62e8, #6b95ff);
   --belt: light-dark(#e2500c, #ee6428);
+  --belth: var(--belt);
   --cap: light-dark(#14161a, #f0f1f3);
   --entropy: light-dark(#8a3fb5, #ab66dc);
   --repeat: light-dark(#008c78, #2fa898);
@@ -176,10 +177,10 @@ print(r.choices[0].message.content)
 print(r.choices[0].tts_metadata["belt"])  # thinking_tokens, stopped_early</code></pre></div>
 
 <h2>Details</h2>
-<details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states after every fourth paragraph of thinking. It estimates whether the answer is right now, whether it would be right at the end, and whether it would still change. A policy turns those estimates into stop or continue. The language model itself is not changed.</p></details>
+<details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states after every fourth paragraph of thinking. It estimates whether the answer is right now, whether it would be right at the end, and whether it would still change. A policy turns those estimates into stop or continue. This is BELT-B, which the rows above and the server use. BELT-H decides from the probe’s full hidden state instead. The language model itself is not changed.</p></details>
 <details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy asks for a trial answer and stops when the model is sure of it. Same answer again stops when the trial answer repeats. Both pay for their trial answers.</p></details>
 <details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. Thinking was limited to 16,384 tokens. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over 20 splits.</p></details>
-<details><summary>All results, with MATH-500 and Minerva</summary><p>MATH-500 is easier: BELT is about level with answer entropy, and at 60% saved it loses 0.8 points where a fixed limit loses 4.1. On Minerva all methods are about level. On AIME, the gap between BELT and answer entropy is clearly larger than the noise only around 40% saved.</p><div class="scroll" id="table"></div></details>
+<details><summary>All results, with MATH-500 and Minerva</summary><p>MATH-500 is easier: BELT-B is about level with answer entropy, and at 60% saved it loses 0.8 points where a fixed limit loses 4.1. On Minerva all methods are about level. On AIME, the gap between BELT-B and answer entropy is clearly larger than the noise only around 40% saved.</p><div class="scroll" id="table"></div></details>
 </main>
 <script>/*KATEX*/</script>
 <script>
@@ -307,10 +308,10 @@ const rowsRO = new ResizeObserver(drawRows);
 rowsRO.observe(svg.parentElement);
 
 // Comparison chart
-const LINE = {belt: "BELT", entropy: "Answer entropy", repeat: "Same answer again", cap: "Fixed limit"};
+const LINE = {belt: "BELT-B", belth: "BELT-H", entropy: "Answer entropy", repeat: "Same answer again", cap: "Fixed limit"};
 const upTo = 60;
 const F = D.frontier;
-$("keys").innerHTML = Object.entries(LINE).map(([k, v]) => `<span class="key ln" style="--c:${css(k)}">${v}</span>`).join("");
+$("keys").innerHTML = Object.entries(LINE).map(([k, v]) => `<span class="key ln" style="--c:${k === "belth" ? "repeating-linear-gradient(90deg, var(--belt) 0 4px, transparent 4px 7px)" : css(k)}">${v}</span>`).join("");
 let geo;
 function drawLines() {
   const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = F[0], m = {l: 52, r: 16, t: 14, b: 44};
@@ -323,7 +324,7 @@ function drawLines() {
   for (let v = bottom; v <= 0; v += step) out += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:${css(v ? "line" : "soft")}"/><text x="${m.l - 8}" y="${y(v) + 5}" text-anchor="end">${v ? "−" + -v : "0"}</text>`;
   for (let v = 0; v <= upTo; v += 10) out += `<text x="${x(v)}" y="${Hh - m.b + 20}" text-anchor="middle">${v}%</text>`;
   out += `<text x="${W - m.r}" y="${Hh - 4}" text-anchor="end">thinking saved</text><text x="${m.l + 8}" y="${y(bottom) - 8}">points of accuracy, from ${f.acc}%</text>`;
-  for (const k of Object.keys(LINE).reverse()) out += `<polyline fill="none" stroke-linejoin="round" style="stroke:${css(k)};stroke-width:${k === "belt" ? 4 : 2}" points="${pts(k).map(p => x(p[0]) + "," + y(p[1])).join(" ")}"/>`;
+  for (const k of Object.keys(LINE).reverse()) out += `<polyline fill="none" stroke-linejoin="round" style="stroke:${css(k)};stroke-width:${k.startsWith("belt") ? 4 : 2};stroke-dasharray:${k === "belth" ? "3 7" : "none"};stroke-linecap:${k === "belth" ? "round" : "butt"}" points="${pts(k).map(p => x(p[0]) + "," + y(p[1])).join(" ")}"/>`;
   s.innerHTML = out + `<line id="hair" y1="${m.t}" y2="${Hh - m.b}" style="stroke:var(--soft);display:none"/>`;
 }
 $("fig").onpointerdown = $("fig").onpointermove = e => {
