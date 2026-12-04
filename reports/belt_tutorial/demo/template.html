@@ -10,7 +10,7 @@
 /* VOICE  a working demo for a tutorial room: one picture, few words
    IDEA   thirty strips of recorded thinking, trimmed where the answer is already there
    PICTURE the strips; the slider moves every cut at once
-   COLOUR white / near-black, grey = wrong answer so far, blue = right answer, orange = BELT's cut
+   COLOUR white / near-black, grey = wrong answer so far, green = right answer, orange = BELT's cut
    TYPE   Hanken Grotesk
    LAYOUT strips left, the chosen question right; stacked below 900px */
 :root {
@@ -21,7 +21,9 @@
   --soft: light-dark(#5a606b, #a3a9b4);
   --line: light-dark(#dcdfe4, #2d323b);
   --wrong: light-dark(#c3c8d1, #4a505c);
-  --right: light-dark(#2a62e8, #6b95ff);
+  --right: light-dark(#0e7d41, #3ecb82);
+  --bad: light-dark(#c4261d, #ff7468);
+  --focus: light-dark(#2a62e8, #6b95ff);
   --belt: light-dark(#e2500c, #ee6428);
   --belth: var(--belt);
   --cap: light-dark(#14161a, #f0f1f3);
@@ -46,7 +48,7 @@ a { color: inherit; }
 .key::before { content: ""; display: inline-block; width: 18px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
 .key.cut::before { width: 4px; height: 16px; vertical-align: -3px; }
 button { font: inherit; color: inherit; cursor: pointer; }
-:focus-visible { outline: 3px solid var(--right); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 .bar { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; margin: 12px 0 10px; }
 .seg { display: inline-flex; background: var(--panel); border-radius: 10px; padding: 4px; }
@@ -68,7 +70,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #rows .r.on .lab { fill: var(--ink); font-weight: 700; }
 #rows .r:hover .hit, #rows .r.on .hit { fill: var(--panel); }
 #rows .r:focus-visible { outline: none; }
-#rows .r:focus-visible .hit { stroke: var(--right); stroke-width: 2; }
+#rows .r:focus-visible .hit { stroke: var(--focus); stroke-width: 2; }
 
 .one { background: var(--panel); border-radius: 14px; padding: 16px 22px 20px; }
 .task { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 8px 32px; align-items: start; }
@@ -81,12 +83,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .two div { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--soft); }
 .two b { display: block; font-size: 24px; line-height: 1.2; color: var(--ink); font-weight: 800; white-space: nowrap; }
 .two b i { font-style: normal; font-size: 18px; margin-left: 4px; }
-.ok { color: var(--right); } .no { color: var(--soft); }
+.two .ok { color: var(--right); } .two .no { color: var(--bad); }
 .small { font-size: 14px; color: var(--soft); margin: 14px 0 6px; }
 #bar { display: block; width: 100%; height: 128px; cursor: pointer; touch-action: manipulation; }
 #bar text { font-size: 14px; fill: var(--soft); }
 .one .legend { margin: 12px 0 4px; }
-.hint { color: var(--soft); margin-left: auto; }
+.one .legend { align-items: center; }
+.verdict { font-size: 20px; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; border-radius: 10px; padding: 9px 16px; margin-right: auto; background: var(--soft); color: var(--bg); }
+.verdict.ok { background: var(--right); color: var(--bg); }
+.verdict.bad { background: var(--bad); color: var(--bg); }
 .mind { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 36px; line-height: 1.55; margin-top: 12px; background: var(--bg); border-radius: 10px; padding: 14px 18px 16px; overflow-wrap: anywhere; }
 .mind h4 { font-size: 14px; font-weight: 600; color: var(--soft); margin: 0 0 6px; }
 .wide { display: block; overflow: auto hidden; }
@@ -113,8 +118,8 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 .scroll { overflow-x: auto; }
 @media (prefers-reduced-motion: reduce) { .play { display: none; } }
 @media (max-width: 1100px) { .score { margin-left: 0; } }
-@media (max-width: 900px) { .task, .mind { grid-template-columns: minmax(0, 1fr); } .hint { margin-left: 0; } .slide { max-width: none; } }
-@media (max-width: 600px) { main { display: flex; flex-direction: column; } .top { order: -4; } .top + .lead { order: -3; } .one { order: -2; margin-top: 14px; padding: 14px 16px 16px; } .bar { order: -1; } .score { gap: 20px; } .score b { font-size: 24px; } #model { flex: none; width: auto; white-space: nowrap; }
+@media (max-width: 900px) { .task, .mind { grid-template-columns: minmax(0, 1fr); } .slide { max-width: none; } }
+@media (max-width: 600px) { main { display: flex; flex-direction: column; } .top { order: -4; } .top + .lead { order: -3; } .one { order: -2; margin-top: 14px; padding: 14px 16px 16px; } .bar { order: -1; } .score { gap: 20px; } .score b { font-size: 24px; } .verdict { font-size: 17px; padding: 8px 12px; } #model { flex: none; width: auto; white-space: nowrap; }
   .seg { width: 100%; } .seg button { flex: 1; padding: 0 6px; } #model button { flex: none; padding: 0 12px; } .fig { height: 320px; } pre { font-size: 13px; } .code button { position: static; margin-top: 8px; } }
 </style>
 </head>
@@ -144,13 +149,13 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
       <h3><span id="name"></span><span><button id="prev" aria-label="Previous question">‹</button><button id="next" aria-label="Next question">›</button></span></h3>
       <div class="ask" id="ask"></div>
     </div>
-    <div class="two" id="two" aria-live="polite"></div>
+    <div class="two" id="two"></div>
   </div>
   <div class="legend">
+    <output class="verdict" id="verdict"></output>
     <span class="key" style="--c:var(--wrong)">Answer wrong</span>
     <span class="key" style="--c:var(--right)">Answer right</span>
     <span class="key" style="--c:color-mix(in srgb, var(--right) 20%, var(--panel))">Thinking skipped</span>
-    <span class="hint">Click the bar to stop somewhere else</span>
   </div>
   <svg id="bar" tabindex="0" role="slider" aria-label="Where the thinking stops"></svg>
   <div class="mind" id="mind"></div>
@@ -289,7 +294,28 @@ const fills = (q, stop, x, y, h) => stretches(q).map(([a, b, ok]) => {
   const part = (from, to, faint) => to > from ? `<rect x="${x(from)}" width="${x(to) - x(from) + .3}" y="${y}" height="${h}" style="fill:${css(ok ? "right" : "wrong")}"${faint ? ` opacity=".2"` : ""}/>` : "";
   return part(a, Math.min(b, stop)) + part(Math.max(a, stop), b, 1);
 }).join("");
+// The verdict on the chosen stop or, while Play runs, on the answer the model has right now.
+function drawVerdict() {
+  const q = Q[state.q], k = state.look ?? cuts()[state.q], s = q.stops[k];
+  let ok, text;
+  if (state.run < 1) {
+    const t = [0, ...q.stops.map(s => s.t), q.T], now = state.run * q.T;
+    const near = t.reduce((a, v, i) => Math.abs(v - now) < Math.abs(t[a] - now) ? i : a, 0), at = q.stops[near - 1];
+    ok = near ? (at ?? q).ok : null;
+    text = near ? `Answer now: ${(at ?? q).a ?? "none"}` : "Thinking …";
+  } else if (s) {
+    ok = s.ok;
+    text = ok ? (q.ok ? `Right answer, ${Math.round(100 * (1 - s.t / q.T))}% less thinking` : "Right answer, and full thinking gets it wrong")
+      : q.ok ? "Wrong answer: stopped too soon" : "Wrong answer, with full thinking too";
+  } else {
+    ok = q.ok;
+    text = `${ok ? "Right" : "Wrong"} answer, after full thinking`;
+  }
+  $("verdict").className = "verdict" + (ok == null ? "" : ok ? " ok" : " bad");
+  $("verdict").textContent = (ok == null ? "" : ok ? "✓ " : "✗ ") + text;
+}
 function drawBar() {
+  drawVerdict();
   const W = bar.clientWidth, q = Q[state.q], cut = cuts()[state.q], look = state.look, y = 30, h = 46;
   if (!W) return;
   const x = t => W * t / q.T, stop = cut < 0 ? q.T : q.stops[cut].t, at = state.run * q.T, done = at >= stop;
@@ -311,9 +337,9 @@ function drawBar() {
     const [px, a, ok] = items[k], half = a.length * 4.3 + 5, mid = Math.min(W - half, Math.max(half, px));
     if (used.some(([m, w]) => Math.abs(m - mid) < w + half)) continue;
     used.push([mid, half]);
-    out += `<text x="${mid}" y="${y + h + 24}" text-anchor="middle" style="fill:${css(ok ? "right" : "soft")};font-weight:${ok ? 700 : 500}">${esc(a)}</text>`;
+    out += `<text x="${mid}" y="${y + h + 24}" text-anchor="middle" style="fill:${css(ok ? "right" : "bad")};font-weight:${ok ? 700 : 500}">${esc(a)}</text>`;
   }
-  out += `<text x="0" y="122">Start</text>${W < 480 ? "" : `<text x="${W / 2}" y="122" text-anchor="middle">its answer at each point</text>`}<text x="${W}" y="122" text-anchor="end">${num(q.T)} tokens</text>`;
+  out += `<text x="0" y="122">Start</text>${W < 480 ? "" : `<text x="${W / 2}" y="122" text-anchor="middle">its answer at each point: click to stop there</text>`}<text x="${W}" y="122" text-anchor="end">${num(q.T)} tokens</text>`;
   bar.innerHTML = out;
   const now = q.stops[look ?? cut];
   bar.setAttribute("aria-valuetext", now ? `${num(now.t)} tokens, answer ${now.a ?? "none"}, ${now.ok ? "right" : "wrong"}` : "thinks to the end");
@@ -331,7 +357,7 @@ function drawRows() {
     const mark = now[i] >= 0 ? `<rect x="${x(pos(q, stop)) - 2}" width="4" y="${y}" height="${H}" rx="1" style="fill:${css("belt")};stroke:var(--bg);stroke-width:1"/>` : "";
     return `<g class="r${i === state.q ? " on" : ""}" data-i="${i}" tabindex="${i === state.q ? 0 : -1}" role="button" aria-label="Question ${i + 1}, ${ok1 ? "right" : "wrong"} answer">`
       + `<rect class="hit" x="0" y="${y}" width="${W}" height="${H}" fill="transparent"/><text class="lab" x="${L - 6}" y="${y + H / 2 + 4.5}" text-anchor="end">Q${i + 1}</text>${bars}${mark}`
-      + `<text x="${W - R + 8}" y="${y + H / 2 + 5}" style="fill:${css(ok1 ? "right" : "soft")};font-weight:700">${ok1 ? "✓" : "✗"}</text></g>`;
+      + `<text x="${W - R + 8}" y="${y + H / 2 + 5}" style="fill:${css(ok1 ? "right" : "bad")};font-weight:700">${ok1 ? "✓" : "✗"}</text></g>`;
   }).join("") + (S().share ? [[0, "0%"], [.5, "share of its full thinking"], [1, "100%"]]
     : [[0, "0"], [.5, "thinking tokens"], ...(W < 420 ? [16] : [4, 12, 16]).map(k => [1000 * k / MAX, num(1000 * k)])]).map(([p, label]) => `<text x="${x(p)}" y="${height - 6}" text-anchor="${p ? "middle" : "start"}">${label}</text>`).join("");
 }
