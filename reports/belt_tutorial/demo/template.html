@@ -152,9 +152,8 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
   </section>
 </div>
 
-<h2 id="finding">BELT against other ways to stop</h2>
-<p>Accuracy lost for the thinking saved. Higher is better.</p>
-<div class="bar"><div class="seg" id="bench" role="group" aria-label="Benchmark"></div></div>
+<h2 id="finding">On AIME 2025, BELT keeps its accuracy the longest</h2>
+<p>Points of accuracy lost as more thinking is skipped. Higher is better.</p>
 <div class="keys" id="keys"></div>
 <div class="fig" id="fig"><svg id="lines" role="img" aria-label="Accuracy change against thinking saved"></svg><div class="tip" id="tip"></div></div>
 
@@ -179,7 +178,8 @@ print(r.choices[0].tts_metadata["belt"])  # thinking_tokens, stopped_early</code
 <h2>Details</h2>
 <details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states after every fourth paragraph of thinking. It estimates whether the answer is right now, whether it would be right at the end, and whether it would still change. A policy turns those estimates into stop or continue. The language model itself is not changed.</p></details>
 <details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy asks for a trial answer and stops when the model is sure of it. Same answer again stops when the trial answer repeats. Both pay for their trial answers.</p></details>
-<details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. Thinking was limited to 16,384 tokens. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over 20 splits.</p><div class="scroll" id="table"></div></details>
+<details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. Thinking was limited to 16,384 tokens. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over 20 splits.</p></details>
+<details><summary>All results, with MATH-500 and Minerva</summary><p>MATH-500 is easier: BELT is about level with answer entropy, and at 60% saved it loses 0.8 points where a fixed limit loses 4.1. On Minerva all methods are about level. On AIME, the gap between BELT and answer entropy is clearly larger than the noise only around 40% saved.</p><div class="scroll" id="table"></div></details>
 </main>
 <script>/*KATEX*/</script>
 <script>
@@ -308,13 +308,12 @@ rowsRO.observe(svg.parentElement);
 
 // Comparison chart
 const LINE = {belt: "BELT", entropy: "Answer entropy", repeat: "Same answer again", cap: "Fixed limit"};
-let bench = 0, upTo = 60;
+const upTo = 60;
 const F = D.frontier;
-$("bench").innerHTML = F.map((f, i) => `<button data-i="${i}" aria-pressed="${i === 0}">${esc(f.name)}</button>`).join("");
 $("keys").innerHTML = Object.entries(LINE).map(([k, v]) => `<span class="key ln" style="--c:${css(k)}">${v}</span>`).join("");
 let geo;
 function drawLines() {
-  const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = F[bench], m = {l: 52, r: 16, t: 14, b: 44};
+  const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = F[0], m = {l: 52, r: 16, t: 14, b: 44};
   const pts = k => [[0, 0], ...f.lines[k].filter(p => p[0] <= upTo + 1)];
   const low = Math.min(...Object.keys(LINE).flatMap(k => pts(k).map(p => p[1])));
   const step = [1, 2, 5, 10, 20].find(v => -low / v <= 5), bottom = Math.floor(low / step) * step, top = Math.max(0.5, ...Object.keys(LINE).flatMap(k => pts(k).map(p => p[1])));
@@ -338,10 +337,9 @@ $("fig").onpointerdown = $("fig").onpointermove = e => {
   tip.style.left = (x(at) > tip.offsetWidth + 64 ? x(at) - tip.offsetWidth - 12 : x(at) + 12) + "px"; tip.style.bottom = "72px";
 };
 $("fig").onpointerleave = e => { if (e.pointerType === "touch") return; $("hair").style.display = $("tip").style.display = "none"; };
-$("bench").onclick = e => { const b = e.target.closest("button"); if (!b) return; bench = +b.dataset.i; for (const c of $("bench").children) c.setAttribute("aria-pressed", c === b); drawLines(); };
 $("table").innerHTML = F.map(f => {
   const at = [20, 30, 40, 50, 60], value = (k, v) => f.lines[k].reduce((a, b) => Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a)[1];
-  return `<table><thead><tr><th>${esc(f.name)}, ${f.acc}%</th>${at.map(v => `<th>${v}% saved</th>`).join("")}</tr></thead><tbody>${Object.entries(LINE).map(([k, n]) => `<tr><th>${n}</th>${at.map(v => `<td>${value(k, v).toFixed(1).replace("-", "−")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  return `<table><thead><tr><th>${esc(f.name)}, ${f.acc}%</th>${at.map(v => `<th>${v}% saved</th>`).join("")}</tr></thead><tbody>${Object.entries(LINE).map(([k, n]) => `<tr><th>${n}</th>${at.map(v => `<td>${value(k, v).toFixed(1).replace(/^-0\.0$/, "0.0").replace("-", "−")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }).join("");
 const lineRO = new ResizeObserver(drawLines);
 if (F.length) lineRO.observe($("fig"));
