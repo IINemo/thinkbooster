@@ -92,6 +92,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .mind { line-height: 1.55; margin-top: 14px; background: var(--bg); border-radius: 10px; padding: 14px 18px 16px; overflow-wrap: anywhere; }
 .mind hr { border: 0; border-top: 3px solid var(--belt); margin: 12px 0 8px; }
 .mind em { font-style: normal; font-weight: 700; color: var(--belt); display: block; margin-bottom: 6px; }
+.mind h4 { font-size: 14px; font-weight: 600; color: var(--soft); margin: 0 0 6px; }
 .wide { display: block; overflow: auto hidden; }
 .mind hr.try { border-color: var(--ink); } .mind em.try { color: var(--ink); }
 .mind .gone { opacity: .45; }
@@ -320,7 +321,7 @@ function drawOne() {
   $("chips").innerHTML = q.stops.map((s, i) => `<button class="${s.ok ? "y" : ""}${cut >= 0 && i > cut ? " late" : ""}${i === cut ? " cut" : i === k ? " here" : ""}" data-k="${i}" aria-label="Stop after ${num(s.t)} tokens: ${s.a ?? "no answer"}, ${s.ok ? "right" : "wrong"}">${s.a ?? "–"}</button>`).join("");
   const free = state.look == null ? "" : ` class="try"`;
   $("mind").innerHTML = !q.stops.some(s => s.pre) ? "" : s
-    ? `${rich(s.pre)}<hr${free}><em${free}>${state.look == null ? "Stops here" : "If it stopped here"}: ${num(q.T - s.t)} tokens saved</em><div class="gone">${rich(s.post)} …</div>`
+    ? `<h4>What the model was thinking</h4>… ${rich(s.pre)}<hr${free}><em${free}>${state.look == null ? `${WHO()[state.method]} stops the thinking here` : "If the thinking stopped here"}</em><h4>Skipped: what it would have kept thinking, for ${num(q.T - s.t)} more tokens</h4><div class="gone">${rich(s.post)} …</div>`
     : `It keeps thinking to the end here: no stop was safe enough.`;
   fit($("ask"));
   fit($("mind"));
