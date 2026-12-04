@@ -570,6 +570,7 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   questions as strips of recorded Qwen3.6 thinking, one slider that moves every stop, and
   clickable examples. The slider sets how much thinking to save, not the raw threshold:
   the policy's score swings so widely that a slider on it jumps from never to at once.
+  Rows are numbered Q1 to Q30 (not by AIME problem) with a legend above them.
 - BELT's setting in the demo and in serving is the middle of the 17 fitted policies at its
   own threshold (`examples/belt-policy-qwen36.json`), not tuned on the benchmarks. Replayed
   on all runs: AIME 36% saved, 0.0 points; MATH-500 61%, -1.0; Minerva 57%, -2.6.

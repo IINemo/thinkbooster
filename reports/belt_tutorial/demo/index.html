@@ -37,6 +37,7 @@ h2 { font-size: 28px; font-weight: 800; line-height: 1.15; letter-spacing: -.015
 p { margin: 8px 0 0; max-width: 68ch; }
 a { color: inherit; }
 .lead { max-width: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 20px; font-size: 14px; margin-bottom: 6px; }
 .key { white-space: nowrap; font-weight: 600; }
 .key::before { content: ""; display: inline-block; width: 18px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
 .key.cut::before { width: 4px; height: 16px; vertical-align: -3px; }
@@ -115,7 +116,7 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 <body>
 <main>
 <h1>Stop thinking once the answer is there</h1>
-<p class="lead">30 AIME questions. Each strip is Qwen3.6-35B thinking, coloured by its answer so far: <span class="key" style="--c:var(--wrong)">wrong</span> <span class="key" style="--c:var(--right)">right</span>. <span class="key cut" style="--c:var(--belt)">BELT</span> stops here.</p>
+<p class="lead">Each row is one maths question. Qwen3.6-35B thinks from left to right, and the colour shows whether its answer would be right if it stopped there.</p>
 
 <div class="bar">
   <button class="play" id="play">Play</button>
@@ -132,7 +133,15 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 </div>
 
 <div class="demo">
-  <svg id="rows" role="group" aria-label="Thinking of 30 questions, with the point where it stops"></svg>
+  <div>
+    <div class="legend">
+      <span class="key" style="--c:var(--wrong)">Answer wrong</span>
+      <span class="key" style="--c:var(--right)">Answer right</span>
+      <span class="key cut" style="--c:var(--belt)"><span id="who">BELT</span> stops</span>
+      <span class="key" style="--c:color-mix(in srgb, var(--right) 20%, var(--bg))">Thinking skipped</span>
+    </div>
+    <svg id="rows" role="group" aria-label="30 questions, with the point where the thinking stops"></svg>
+  </div>
   <section class="one" aria-live="polite">
     <h3><span id="name"></span><span><button id="prev" aria-label="Previous question">‹</button><button id="next" aria-label="Next question">›</button></span></h3>
     <div class="ask" id="ask" tabindex="0"></div>
@@ -220,10 +229,10 @@ const cuts = () => state.method === "belt" && state.save === Math.round(startSav
 
 $("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
 const svg = $("rows");
-let H = 17;
+let H = 16;
 function drawRows() {
   const W = svg.clientWidth, L = 42, R = 26, now = cuts(), x = t => L + (W - L - R) * t / MAX;
-  H = matchMedia("(max-width:900px)").matches ? 22 : 17;
+  H = matchMedia("(max-width:900px)").matches ? 22 : 16;
   const height = Q.length * H + 26, clock = state.clock;
   svg.setAttribute("height", height);
   svg.setAttribute("viewBox", `0 0 ${W} ${height}`);
@@ -240,10 +249,10 @@ function drawRows() {
     }
     const done = clock >= stop, ok1 = now[i] < 0 ? q.ok : q.stops[now[i]].ok;
     const mark = done && now[i] >= 0 ? `<rect x="${x(stop) - 2}" width="4" y="${y}" height="${H}" rx="1" style="fill:${css("belt")};stroke:var(--bg);stroke-width:1"/>` : "";
-    return `<g class="r${i === state.q ? " on" : ""}" data-i="${i}" tabindex="${i === state.q ? 0 : -1}" role="button" aria-label="AIME ${q.n}, ${ok1 ? "right" : "wrong"} answer">`
-      + `<rect class="hit" x="0" y="${y}" width="${W}" height="${H}" fill="transparent"/><text class="lab" x="${L - 6}" y="${y + H / 2 + 4.5}" text-anchor="end">${q.n}</text>${bars}${mark}`
+    return `<g class="r${i === state.q ? " on" : ""}" data-i="${i}" tabindex="${i === state.q ? 0 : -1}" role="button" aria-label="Question ${i + 1}, ${ok1 ? "right" : "wrong"} answer">`
+      + `<rect class="hit" x="0" y="${y}" width="${W}" height="${H}" fill="transparent"/><text class="lab" x="${L - 6}" y="${y + H / 2 + 4.5}" text-anchor="end">Q${i + 1}</text>${bars}${mark}`
       + (done ? `<text x="${W - R + 8}" y="${y + H / 2 + 5}" style="fill:${css(ok1 ? "right" : "soft")};font-weight:700">${ok1 ? "✓" : "✗"}</text>` : "") + `</g>`;
-  }).join("") + (W < 420 ? [0, 8000, 16000] : [0, 4000, 8000, 12000, 16000]).map((t, k) => `<text x="${x(t)}" y="${height - 6}" text-anchor="${k ? "middle" : "start"}">${k ? num(t) : "0 tokens"}</text>`).join("");
+  }).join("") + (W < 420 ? [0, 16000] : [0, 4000, 12000, 16000]).map((t, k) => `<text x="${x(t)}" y="${height - 6}" text-anchor="${k ? "middle" : "start"}">${k ? num(t) : "0"}</text>`).join("") + `<text x="${x(MAX / 2)}" y="${height - 6}" text-anchor="middle">thinking tokens</text>`;
 }
 function drawScore() {
   const now = cuts(), right = Q.reduce((s, q, i) => s + (now[i] < 0 ? q.ok : q.stops[now[i]].ok), 0);
@@ -251,13 +260,14 @@ function drawScore() {
   $("s2").textContent = `${right} of ${Q.length} right`;
   $("s3").textContent = `${FULL} with full thinking`;
   $("save").value = state.save;
+  $("who").textContent = {belt: "BELT", cap: "Fixed limit", ent: "Answer entropy"}[state.method];
   for (const b of $("method").children) b.setAttribute("aria-pressed", b.dataset.m === state.method);
 }
 const result = (title, a, ok, t) => `<div>${title}<b>${a ?? "no answer"}<i class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"}</i></b>${num(t)} tokens</div>`;
 function drawOne() {
   const q = Q[state.q], cut = cuts()[state.q], k = state.look ?? cut, s = q.stops[k];
   const who = {belt: "With BELT", cap: "Fixed limit", ent: "Answer entropy"}[state.method];
-  $("name").textContent = `AIME ${q.n.replace("-", ", question ")}`;
+  $("name").textContent = `Question ${state.q + 1} (AIME ${q.n.replace("-", ", problem ")})`;
   $("ask").innerHTML = rich(q.q);
   $("two").innerHTML = (s ? result(state.look == null ? who : "Stopped here", s.a, s.ok, s.t) : result(who, q.a, q.ok, q.T)) + result("Full thinking", q.a, q.ok, q.T);
   $("chips").innerHTML = q.stops.map((s, i) => `<button class="${s.ok ? "y" : ""}${cut >= 0 && i > cut ? " late" : ""}${i === cut ? " cut" : i === k ? " here" : ""}" data-k="${i}" aria-label="Stop after ${num(s.t)} tokens: ${s.a ?? "no answer"}, ${s.ok ? "right" : "wrong"}">${s.a ?? "–"}</button>`).join("");
