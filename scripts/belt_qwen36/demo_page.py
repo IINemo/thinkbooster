@@ -26,7 +26,7 @@ LINES = {"BELT-B": "belt", "BELT-H": "belth", "answer entropy": "entropy", "answ
 
 
 # Drawing code inside a question.
-FIGURE = re.compile(r"\\begin\{(tikzpicture|asy|center)\}.*?\\end\{\1\}|\[asy\].*?\[/asy\]", re.S)
+FIGURE = re.compile(r"\s*(?:\\begin\{(tikzpicture|asy|center)\}.*?\\end\{\1\}|\[asy\].*?\[/asy\])\s*", re.S)
 
 
 def belt_score(policy, beliefs):
@@ -89,7 +89,7 @@ def questions(run, tok, policy, label):
             })
         questions.append({
             "n": f"{label}, problem {i + 1}",
-            "q": FIGURE.sub("(figure not shown)", s["question"]).strip(),
+            "q": FIGURE.sub(" (figure not shown) ", s["question"]).strip(),
             "gold": s["gold_answer"],
             "T": s["thinking_tokens"],
             "a": short(s["extracted_answer"]),
@@ -136,7 +136,7 @@ def main():
         f = frontier(name, path)
         results.append(f)
         sets.append({"name": name, "finding": finding(f), "chart": f,
-                     "what": f"{name} question", "about": f"Qwen3.6-35B on {name}, {f['size']}.", "questions": questions(Path(run), tok, policy, name)})
+                     "what": f"an {name} question", "about": f"Qwen3.6-35B on {name}, {f['size']}.", "questions": questions(Path(run), tok, policy, name)})
     results += [frontier(*item.split("=")) for item in args.table]
     models = [{
         "name": "Qwen3.6-35B", "ent": "Answer entropy", "sets": sets, "all": results,
