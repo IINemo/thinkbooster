@@ -10,6 +10,10 @@ one benchmark are pooled, and all runs of a problem stay in the same half.
 same expected-utility objective as ``fit_policies.py``), either from scratch or
 starting from, and pulled towards, the exported ones.
 
+``--confidence`` adds ThinkBooster's entropy and perplexity of a trial answer, and
+the same trial answer several times in a row (``answer_confidence.py``). These rules
+pay for the trial answers they generate.
+
 ``--hidden`` (``dump_hidden.py``, one file per run) with ``--policies-h``
 (``fit_policies_h.py``) adds BELT-H, and BELT-B fitted on the same chains as it.
 
@@ -74,11 +78,13 @@ def main():
     ap.add_argument("--dense", action="store_true", help="every 2.5%% saved, for the page's chart")
     ap.add_argument("--hidden", nargs="+", type=Path, help="one dump_hidden.py file per run")
     ap.add_argument("--policies-h", type=Path)
+    ap.add_argument("--confidence", action="store_true", help="add the trial-answer baselines")
     ap.add_argument("--refit", action="store_true", help="also refit the policies on the tuning half")
     args = ap.parse_args()
     targets = np.arange(0.025, 0.8001, 0.025) if args.dense else np.array(TARGETS)
 
     states = []  # per chain, [decisions, 768]
+    trials = []  # per chain, one trial answer per stop
     chains = []  # problem, final correct, total tokens, [(prefix, cost, correct, beliefs|None)]
     for r, run in enumerate(args.runs):
         dump = {}
@@ -86,6 +92,10 @@ def main():
             d = np.load(args.hidden[r])
             dump = {k: d["hidden"][d["key"] == k] for k in np.unique(d["key"])}
         minerva = "minerva" in str(run)
+        trial = {}
+        if args.confidence:
+            for f in jsonl(run / "confidence.jsonl"):
+                trial.setdefault(f["index"], {})[f["decision"]] = f
         points = {}
         stem = "free" if args.free else "forced"
         for name in (f"{stem}.jsonl", f"{stem}_tail.jsonl"):
@@ -106,6 +116,7 @@ def main():
                 cost = prefix if args.free else prefix + f["forced_tokens"]
                 rows.append((prefix, cost, right, beliefs))
             states.append(dump.get(str(s["index"])))
+            trials.append([trial[s["index"]][k] for k in sorted(points.get(s["index"], {}))] if trial else [])
             chains.append((s["index"], ok, s["thinking_tokens"], rows))
 
     n, m = len(chains), max(len(c[3]) for c in chains)
@@ -140,6 +151,25 @@ def main():
         "Now belief only": [np.where(early, z[:, :, 0], NEVER)],
     }
 
+    paid, paid_all = np.zeros((n, m)), np.zeros(n)  # trial-answer tokens so far, and in all
+    if args.confidence:
+        names = {"answer entropy": "entropy", "answer perplexity": "perplexity"}
+        score = {name: np.full((n, m), NEVER) for name in (*names, "same answer again")}
+        for i, rows in enumerate(trials):
+            run_length, before = 0, None
+            for k, f in enumerate(rows):
+                for name, key in names.items():
+                    # No answer in the box yet: less sure than any answer.
+                    score[name][i, k] = -f[key] - 1e3 * (f["answer"] is None)
+                run_length = run_length + 1 if f["answer"] is not None and f["answer"] == before else 1
+                before = f["answer"]
+                # Ties broken by length, so every saving can be reached.
+                score["same answer again"][i, k] = run_length + f["prefix_tokens"] / 1e6
+            tokens = np.cumsum([f["tokens"] for f in rows])
+            if len(rows):
+                paid[i, : len(rows)], paid_all[i] = tokens, tokens[-1]
+        rules.update({name: [v] for name, v in score.items()})
+
     if args.hidden:
         rules["BELT-B, chains of H"] = scores("belt_b_qvrs_l*.json", args.policies_h / "b")
         rules["BELT-H"] = []
@@ -168,21 +198,22 @@ def main():
         rules["BELT-B refit, scratch"] = lambda idx: refitted(idx, True)
         rules["BELT-B refit, pulled"] = lambda idx: refitted(idx, False)
 
-    def run(score, threshold, idx):
+    def run(score, threshold, idx, pays=False):
         hit = mask[idx] & (score[idx] >= threshold)
         stop, k, a = hit.any(1), hit.argmax(1), np.arange(len(idx))
         return (
             np.where(stop, right[idx][a, k], ok[idx]),
-            np.where(stop, cost[idx][a, k], total[idx]),
+            np.where(stop, cost[idx][a, k], total[idx])
+            + pays * np.where(stop, paid[idx][a, k], paid_all[idx]),
         )
 
-    def tune(score, idx, saving):
+    def tune(score, idx, saving, pays):
         v = score[idx][mask[idx]]
         v = np.unique(np.quantile(v[v > NEVER], np.linspace(0, 1, 400)))
         lo, hi = 0, len(v) - 1
         while lo < hi:
             mid = (lo + hi + 1) // 2
-            if 1 - run(score, v[mid], idx)[1].mean() / total[idx].mean() >= saving:
+            if 1 - run(score, v[mid], idx, pays)[1].mean() / total[idx].mean() >= saving:
                 lo = mid
             else:
                 hi = mid - 1
@@ -194,11 +225,12 @@ def main():
         half = np.isin(problem, perm[: len(perm) // 2])
         one, two = np.flatnonzero(half), np.flatnonzero(~half)
         for a, b in ((one, two), (two, one)):
-            for j, family in enumerate(rules.values()):
+            for j, (name, family) in enumerate(rules.items()):
+                pays = "answer" in name
                 family = family(a) if callable(family) else family
                 for g, target in enumerate(targets):
-                    t, _, s = max(((*tune(s, a, target), s) for s in family), key=lambda x: x[1])
-                    y, c = run(s, t, b)
+                    t, _, s = max(((*tune(s, a, target, pays), s) for s in family), key=lambda x: x[1])
+                    y, c = run(s, t, b, pays)
                     acc[j, g, b] += y / args.splits
                     tok[j, g, b] += c / args.splits
 
@@ -219,6 +251,10 @@ def main():
             lo, hi = np.quantile(per[draw].mean(1), [0.025, 0.975])
             rows.append({"target": round(float(targets[g]), 3), "saved": saved, "change": change,
                          "minus_cap": per.mean(), "ci95": [lo, hi]})
+            if args.confidence:
+                e = 100 * (acc[j, g] - acc[list(rules).index("answer entropy"), g])
+                per_e = np.array([e[ix].mean() for ix in groups])
+                rows[-1]["minus_entropy"] = [per_e.mean(), *np.quantile(per_e[draw].mean(1), [0.025, 0.975])]
             cells.append(f"{change:6.1f} ({saved:2.0f})"
                          + (f" | {per.mean():+5.1f} [{lo:+5.1f},{hi:+5.1f}]" if j else " " * 24))
         report["rules"][name] = rows
