@@ -34,8 +34,9 @@ def extract_answer(text: str, answer_format: str = "auto") -> str:
         default_answer = _extract_default_answer(text)
         if default_answer:
             return default_answer
-        # Fall back to boxed format
-        answer = _extract_boxed_answer(text)
+        # Fall back to boxed format, then to <answer></answer> tags (the
+        # prompt BELT's OLMo-3 and Qwen3.6 probes were trained with)
+        answer = _extract_boxed_answer(text) or _extract_tagged_answer(text)
     elif answer_format == "default":
         answer = _extract_default_answer(text)
     else:
@@ -60,6 +61,26 @@ def _extract_default_answer(text: str) -> str:
         return answer
 
     return ""
+
+
+def _extract_tagged_answer(text: str) -> str:
+    """Extract the last <answer>...</answer> span, if any.
+
+    The closing tag is found first and its nearest opening tag before it, so a
+    stray "<answer>" earlier in the text (reasoning that mentions the format)
+    cannot pair with the final closing tag.
+    """
+    lower = text.lower()
+    end = lower.rfind("</answer>")
+    if end < 0:
+        return ""
+    start = lower.rfind("<answer>", 0, end)
+    if start < 0:
+        return ""
+    answer = text[start + len("<answer>") : end].strip()
+    if answer.startswith("$") and answer.endswith("$") and len(answer) > 1:
+        answer = answer.strip("$").strip()
+    return answer
 
 
 def _clean_boxed_from_answer(answer: str) -> str:

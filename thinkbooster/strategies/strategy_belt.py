@@ -4,6 +4,7 @@ import inspect
 
 from thinkbooster.belt import BeltStoppingPolicy
 from thinkbooster.belt.blocks import (
+    BLOCK_SEPARATOR,
     BLOCK_STOP_STRING,
     CLOSE_TAG,
     block_count,
@@ -17,6 +18,20 @@ from thinkbooster.generators.base import (
 from thinkbooster.utils.answer_extraction import extract_answer
 
 from .strategy_base import StrategyBase
+
+
+def _final_answer(text):
+    """The answer written after thinking closed, else one from the whole text.
+
+    Reasoning can mention or draft an answer ("put it in <answer> tags",
+    a \\boxed{} guess), so the answer phase after the last </think> is read
+    first.
+    """
+    if CLOSE_TAG in text:
+        answer = extract_answer(text.rsplit(CLOSE_TAG, 1)[1])
+        if answer:
+            return answer
+    return extract_answer(text)
 
 
 def _completion_reason(candidate):
@@ -80,6 +95,7 @@ class StrategyBELT(StrategyBase):
         min_steps=2,
         query_stride=1,
         max_blocks=128,
+        block_stop_strings=None,
     ):
         if step_generator is None or not hasattr(scorer, "score_prefix"):
             raise ValueError("BELT requires a step generator and a BELT prefix scorer")
@@ -139,6 +155,15 @@ class StrategyBELT(StrategyBase):
         self.min_steps = min_steps
         self.query_stride = query_stride
         self.max_blocks = max_blocks
+        # Every stop string must be a blank line BLOCK_SEPARATOR counts as a
+        # block end. Qwen3.6 writes some paragraph breaks as indented blank
+        # lines ("\n    \n"); with "\n\n" alone those blocks merge into
+        # the next step and their decisions are skipped (BELT_v2's fix).
+        stops = list(block_stop_strings or [BLOCK_STOP_STRING])
+        for stop in stops:
+            if not isinstance(stop, str) or not BLOCK_SEPARATOR.fullmatch(stop):
+                raise ValueError(f"BELT block stop {stop!r} is not a blank line")
+        self.block_stop_strings = stops
         self.thinking_mode = thinking_mode
 
     def generate_trajectories_batch(
@@ -231,7 +256,7 @@ class StrategyBELT(StrategyBase):
                 candidates_per_step=1,
                 compute_uncertainty=False,
                 sample_ids=[sample_indices[i] for i in active],
-                stop_tokens_override=[BLOCK_STOP_STRING, CLOSE_TAG],
+                stop_tokens_override=[*self.block_stop_strings, CLOSE_TAG],
                 include_stop_str_in_output=True,
                 truncate_at_sentence=False,
             )
@@ -332,7 +357,7 @@ class StrategyBELT(StrategyBase):
             results.append(
                 {
                     "trajectory": text,
-                    "extracted_answer": extract_answer(text),
+                    "extracted_answer": _final_answer(text),
                     "steps": trajectory,
                     "answer_step": answer_text[i],
                     "reasoning_steps": reasoning_steps[i],
