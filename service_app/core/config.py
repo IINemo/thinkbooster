@@ -69,14 +69,15 @@ class Settings(BaseSettings):
     vllm_seed: int = 42
     vllm_quantization: Optional[str] = None  # e.g. "awq", "gptq", "squeezellm", etc.
 
-    # BELT early stopping (tts_strategy="belt"): Qwen3-1.7B in its own vLLM
-    # engine with the BELT probe. The policy comes from
-    # scripts/belt_tutorial/make_policy.py.
+    # BELT early stopping (tts_strategy="belt"): the model in its own vLLM engine
+    # with its BELT probe. Unset options follow the model (thinkbooster.belt.engine).
+    # Qwen3.6-35B-A3B: scripts/belt_qwen36/serve.sh.
+    belt_model: str = "Qwen/Qwen3-1.7B"
     belt_policy_path: Optional[str] = None
     belt_backend: str = "hf"  # hf (second Transformers copy) or vllm (shared engine)
-    belt_max_model_len: int = 14336
-    belt_gpu_memory_utilization: float = 0.6
-    belt_scorer_device: str = "cuda:0"
+    belt_max_model_len: Optional[int] = None
+    belt_gpu_memory_utilization: Optional[float] = None
+    belt_scorer_device: Optional[str] = None
 
     # Default TTS params
     default_scorer: str = "entropy"

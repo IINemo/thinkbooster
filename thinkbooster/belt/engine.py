@@ -1,4 +1,4 @@
-"""Serve Qwen3-1.7B with BELT early stopping on vLLM.
+"""Serve a reasoning model with BELT early stopping on vLLM.
 
 ``BeltEngine`` is the deployment path: it loads the model into vLLM once,
 attaches the BELT probe and a fitted stopping policy, and answers questions
@@ -11,6 +11,12 @@ so the saved tokens are never generated.
     engine = BeltEngine("belt-policy.json")          # backend="hf" by default
     for out in engine.generate(["What is 17 + 25?"]):
         print(out.answer, out.thinking_tokens, out.stopped_early)
+
+Two models have a probe: Qwen3-1.7B (default) and Qwen3.6-35B-A3B. The larger one
+generates on ``cuda:0`` and is scored on ``cuda:1`` (two 48 GB GPUs), with BELT's
+own reader code on ``PYTHONPATH``; ``scripts/belt_qwen36/serve.sh`` sets that up.
+
+    engine = BeltEngine("examples/belt-policy-qwen36.json", model=QWEN36)
 
 The scorer can read the probe's hidden states two ways:
 
@@ -34,12 +40,44 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 from thinkbooster.belt.policy import BeltStoppingPolicy
 from thinkbooster.belt.runtime import BACKBONE, BACKBONE_REVISION, DEFAULT_CHECKPOINT
 
-# Qwen3 end-of-turn and end-of-text.
-QWEN3_STOP_TOKEN_IDS = (151645, 151643)
 PROMPT = (
     "Answer the following question. Reply with the answer only. "
     "Answer enclosed with \\boxed{{}}.\n<Question>: {question}"
 )
+QWEN36 = "Qwen/Qwen3.6-35B-A3B-FP8"
+
+# What differs between the models BELT has a probe for. The settings are the
+# probes' training protocols (config/experiments/belt).
+MODELS = {
+    BACKBONE: dict(
+        revision=BACKBONE_REVISION,
+        stop_token_ids=[151645, 151643],
+        block_stop_strings=None,
+        prompt=PROMPT,
+        llm=dict(dtype="bfloat16"),
+        max_context=14336,
+        gpu_memory_utilization=0.6,
+        scorer_device="cuda:0",
+    ),
+    QWEN36: dict(
+        revision="c653bba46dfa06e9658dcc0b0dc87fe4685f14a2",
+        stop_token_ids=[248046, 248044],
+        # Qwen3.6 also writes paragraph breaks as indented blank lines.
+        block_stop_strings=["\n" + " " * k + "\n" for k in range(17)] + ["\n\t\n"],
+        prompt=(
+            "Answer the following question. Enclose your answer in "
+            "<answer></answer>.\n<Question>: {question}"
+        ),
+        llm=dict(limit_mm_per_prompt={"image": 0, "video": 0}),
+        max_context=18432,
+        gpu_memory_utilization=0.92,
+        scorer_device="cuda:1",
+        probe=(
+            "bayesclue/checkpoints",
+            "belt-qwen3_6-35b-a3b/capforced_L24_s0/s1_best.pt",
+        ),
+    ),
+}
 
 Chat = List[Dict[str, str]]
 
@@ -66,13 +104,14 @@ class BeltEngine:
         self,
         policy: Union[str, BeltStoppingPolicy],
         *,
+        model: str = BACKBONE,
         backend: str = "hf",
         checkpoint_repo: str = DEFAULT_CHECKPOINT,
         probe_seed: int = 0,
         threshold: Optional[float] = None,
-        max_context: int = 14336,
-        gpu_memory_utilization: float = 0.6,
-        scorer_device: str = "cuda:0",
+        max_context: Optional[int] = None,
+        gpu_memory_utilization: Optional[float] = None,
+        scorer_device: Optional[str] = None,
         temperature: float = 0.6,
         top_p: float = 0.95,
         top_k: int = 20,
@@ -85,6 +124,16 @@ class BeltEngine:
     ):
         if backend not in ("hf", "vllm"):
             raise ValueError("backend must be 'hf' or 'vllm'")
+        if model not in MODELS:
+            raise ValueError(f"BELT has a probe for {list(MODELS)}, not {model!r}")
+        setup = MODELS[model]
+        if "probe" in setup and backend != "hf":
+            raise ValueError(f"{model} needs backend='hf'")
+        max_context = max_context or setup["max_context"]
+        gpu_memory_utilization = (
+            gpu_memory_utilization or setup["gpu_memory_utilization"]
+        )
+        scorer_device = scorer_device or setup["scorer_device"]
         from vllm import LLM
 
         from thinkbooster.belt.vllm_wire import MAX_CAPTURE_TOKENS
@@ -93,6 +142,7 @@ class BeltEngine:
         from thinkbooster.step_boundary_detectors import ThinkingMarkerDetector
         from thinkbooster.strategies.strategy_belt import StrategyBELT
 
+        self.model = model
         self.backend = backend
         self.max_context = max_context
         if not isinstance(policy, BeltStoppingPolicy):
@@ -102,20 +152,31 @@ class BeltEngine:
 
         # The scorer is created first so a policy that does not match the probe
         # fails before vLLM takes the GPU.
-        scorer = StepScorerBELT(
-            checkpoint_repo=checkpoint_repo, seed=probe_seed, device=scorer_device
-        )
+        if "probe" in setup:
+            from huggingface_hub import hf_hub_download, snapshot_download
+
+            scorer = StepScorerBELT(
+                checkpoint_path=hf_hub_download(*setup["probe"]),
+                model_path=snapshot_download(model, revision=setup["revision"]),
+                device=scorer_device,
+                backbone_device=scorer_device,
+                hs_chunk_size=0,
+            )
+        else:
+            scorer = StepScorerBELT(
+                checkpoint_repo=checkpoint_repo, seed=probe_seed, device=scorer_device
+            )
         policy.validate_checkpoint(scorer.checkpoint_sha256)
 
         llm_kwargs = dict(
-            model=BACKBONE,
-            revision=BACKBONE_REVISION,
-            tokenizer_revision=BACKBONE_REVISION,
-            dtype="bfloat16",
+            model=model,
+            revision=setup["revision"],
+            tokenizer_revision=setup["revision"],
             max_model_len=max_context,
             gpu_memory_utilization=gpu_memory_utilization,
             enable_prefix_caching=True,
             seed=seed,
+            **setup["llm"],
         )
         if backend == "vllm":
             if max_context > MAX_CAPTURE_TOKENS:
@@ -129,18 +190,20 @@ class BeltEngine:
                 ),
             )
         self.llm = LLM(**llm_kwargs)
-        model = self.llm
+        generator = self.llm
         if backend == "vllm":
             from thinkbooster.belt.vllm_backend import (
                 DEFAULT_CACHE_ENTRIES,
                 BeltVLLMBackend,
             )
 
-            model = BeltVLLMBackend(self.llm, max_cache_entries=DEFAULT_CACHE_ENTRIES)
+            generator = BeltVLLMBackend(
+                self.llm, max_cache_entries=DEFAULT_CACHE_ENTRIES
+            )
             scorer.bind_feature_provider(
-                model,
-                model.get_tokenizer(),
-                getattr(getattr(model, "model_config", None), "hf_config", None),
+                generator,
+                generator.get_tokenizer(),
+                getattr(getattr(generator, "model_config", None), "hf_config", None),
             )
         self.batch_limit = (
             min(16, MAX_CAPTURE_TOKENS // max_context) if backend == "vllm" else None
@@ -152,10 +215,10 @@ class BeltEngine:
             min_step_tokens=0, max_step_tokens=max_step_tokens
         )
         self.step_generator = VLLMStepGenerator(
-            model=model,
+            model=generator,
             thinking_mode=True,
             detector=detector,
-            stop_token_ids=list(QWEN3_STOP_TOKEN_IDS),
+            stop_token_ids=setup["stop_token_ids"],
             max_new_tokens=max_new_tokens,
             temperature=temperature,
             top_p=top_p,
@@ -172,12 +235,13 @@ class BeltEngine:
             min_steps=min_steps,
             query_stride=query_stride,
             max_blocks=max_blocks,
+            block_stop_strings=setup["block_stop_strings"],
         )
         self.policy = policy
 
-    @staticmethod
-    def chat(question: str, prompt: str = PROMPT) -> Chat:
-        """The user turn BELT's probe was trained on."""
+    def chat(self, question: str) -> Chat:
+        """The user turn this model's BELT probe was trained on."""
+        prompt = MODELS[self.model]["prompt"]
         return [{"role": "user", "content": prompt.format(question=question)}]
 
     def strategy_at(self, threshold: Optional[float]):
@@ -200,6 +264,7 @@ class BeltEngine:
             min_steps=s.min_steps,
             query_stride=s.query_stride,
             max_blocks=s.max_blocks,
+            block_stop_strings=s.block_stop_strings,
         )
 
     def generate(

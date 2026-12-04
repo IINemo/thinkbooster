@@ -374,7 +374,7 @@ class StrategyManager:
             )
 
     def _create_belt_strategy(self, config: Dict[str, Any]):
-        """BELT early stopping on its own Qwen3-1.7B vLLM engine.
+        """BELT early stopping on its own vLLM engine.
 
         The engine (vLLM, probe, policy) is loaded once; a request may move the
         stop threshold, which only rebuilds the light strategy object.
@@ -387,11 +387,13 @@ class StrategyManager:
             from thinkbooster.belt.engine import BeltEngine
 
             log.info(
-                f"Loading BELT engine (backend={settings.belt_backend}, "
+                f"Loading BELT engine (model={settings.belt_model}, "
+                f"backend={settings.belt_backend}, "
                 f"policy={settings.belt_policy_path})"
             )
             self._belt_engine = BeltEngine(
                 settings.belt_policy_path,
+                model=settings.belt_model,
                 backend=settings.belt_backend,
                 max_context=settings.belt_max_model_len,
                 gpu_memory_utilization=settings.belt_gpu_memory_utilization,
