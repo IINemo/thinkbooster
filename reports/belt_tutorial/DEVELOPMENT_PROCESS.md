@@ -565,6 +565,24 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   model and benchmark (`models.json` replaces `qwen36.json`), followed by the details
   of each model, how BELT works, and deployment.
 
+- 4 December, short demo (`demo/index.html`, built by `scripts/belt_qwen36/demo_page.py`
+  from `demo/template.html`). It replaces the long page as the thing to show: 30 AIME
+  questions as strips of recorded Qwen3.6 thinking, one slider that moves every stop, and
+  clickable examples. The slider sets how much thinking to save, not the raw threshold:
+  the policy's score swings so widely that a slider on it jumps from never to at once.
+- BELT's setting in the demo and in serving is the middle of the 17 fitted policies at its
+  own threshold (`examples/belt-policy-qwen36.json`), not tuned on the benchmarks. Replayed
+  on all runs: AIME 36% saved, 0.0 points; MATH-500 61%, -1.0; Minerva 57%, -2.6.
+- New baselines (`answer_confidence.py`, `heldout_frontier.py --confidence`): ThinkBooster's
+  entropy and perplexity of a trial answer, and the same trial answer repeated. They pay for
+  their trial answers. Answer entropy is a strong baseline: on AIME, BELT-B is ahead of it by
+  3.8 points at 40% saved (95% interval 0.4 to 7.6) and level within noise elsewhere; on
+  MATH-500 they tie up to 70% saved; on Minerva they tie.
+- `BeltEngine` and the service now also serve Qwen3.6-35B-A3B (`BELT_MODEL`);
+  `scripts/belt_qwen36/serve.sh` sets up BELT's reader and starts it. Tested from a fresh
+  environment (`requirements.txt`). Three questions, all right with and without BELT: 3,234
+  thinking tokens instead of 16,587.
+
 ## Open items
 
 - The vLLM backend needs CUDA graphs and a larger batch before it can speed

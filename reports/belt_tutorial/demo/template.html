@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BELT early stopping</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE  a working demo for a tutorial room: one picture, few words
+   IDEA   thirty strips of recorded thinking, trimmed where the answer is already there
+   PICTURE the strips; the slider moves every cut at once
+   COLOUR white / near-black, grey = wrong answer so far, blue = right answer, orange = BELT's cut
+   TYPE   Hanken Grotesk
+   LAYOUT strips left, the chosen question right; stacked below 900px */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #101216);
+  --panel: light-dark(#f4f5f7, #191c22);
+  --ink: light-dark(#14161a, #f0f1f3);
+  --soft: light-dark(#5a606b, #a3a9b4);
+  --line: light-dark(#dcdfe4, #2d323b);
+  --wrong: light-dark(#c3c8d1, #4a505c);
+  --right: light-dark(#2a62e8, #6b95ff);
+  --belt: light-dark(#e2500c, #ee6428);
+  --cap: light-dark(#14161a, #f0f1f3);
+  --entropy: light-dark(#8a3fb5, #ab66dc);
+  --repeat: light-dark(#008c78, #2fa898);
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Hanken Grotesk", system-ui, sans-serif; overflow-x: clip; }
+main { max-width: 1240px; margin: 0 auto; padding: 18px max(20px, 2.5vw) 64px; }
+h1 { font-size: clamp(28px, 3.4vw, 42px); font-weight: 800; line-height: 1.08; letter-spacing: -.02em; margin: 0; text-wrap: balance; }
+h2 { font-size: 28px; font-weight: 800; line-height: 1.15; letter-spacing: -.015em; margin: 72px 0 8px; text-wrap: balance; }
+p { margin: 8px 0 0; max-width: 68ch; }
+a { color: inherit; }
+.lead { max-width: none; }
+.key { white-space: nowrap; font-weight: 600; }
+.key::before { content: ""; display: inline-block; width: 18px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
+.key.cut::before { width: 4px; height: 16px; vertical-align: -3px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--right); outline-offset: 2px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; margin: 12px 0 10px; }
+.seg { display: inline-flex; background: var(--panel); border-radius: 10px; padding: 4px; }
+.seg button { border: 0; background: none; border-radius: 7px; padding: 0 14px; min-height: 36px; font-weight: 600; color: var(--soft); }
+.seg button[aria-pressed=true] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .16); }
+.slide { display: flex; align-items: center; gap: 14px; flex: 1 1 300px; max-width: 460px; }
+.slide label { white-space: nowrap; font-weight: 600; }
+.slide input { flex: 1; height: 36px; margin: 0; accent-color: var(--belt); }
+.play { border: 0; border-radius: 10px; background: var(--ink); color: var(--bg); font-weight: 600; min-height: 44px; padding: 0 18px; }
+.score { display: flex; gap: 28px; margin-left: auto; }
+.score div { line-height: 1.15; }
+.score b { display: block; font-size: 28px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; }
+.score span { font-size: 14px; color: var(--soft); }
+
+.demo { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+#rows { display: block; width: 100%; touch-action: manipulation; }
+#rows text { font-size: 13px; fill: var(--soft); }
+#rows .r { cursor: pointer; }
+#rows .r.on .lab { fill: var(--ink); font-weight: 700; }
+#rows .r:hover .hit, #rows .r.on .hit { fill: var(--panel); }
+#rows .r:focus-visible { outline: none; }
+#rows .r:focus-visible .hit { stroke: var(--right); stroke-width: 2; }
+
+.one { background: var(--panel); border-radius: 14px; padding: 18px 20px 20px; }
+.one h3 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.one h3 button { border: 0; background: none; width: 40px; height: 36px; border-radius: 8px; font-size: 20px; }
+.one h3 button:hover { background: var(--bg); }
+.ask { margin: 4px 0 14px; font-size: 15px; max-height: 8.2em; overflow: auto; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.two div { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--soft); }
+.two b { display: block; font-size: 24px; line-height: 1.2; color: var(--ink); font-weight: 800; white-space: nowrap; }
+.two b i { font-style: normal; font-size: 18px; margin-left: 4px; }
+.ok { color: var(--right); } .no { color: var(--soft); }
+.small { font-size: 14px; color: var(--soft); margin: 14px 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { border: 2px solid transparent; border-radius: 6px; background: var(--wrong); color: var(--ink); font-size: 13px; font-weight: 600; min-width: 28px; min-height: 28px; padding: 0 6px; }
+.chips button.y { background: var(--right); color: var(--bg); }
+.chips button.late { background: color-mix(in srgb, var(--wrong) 35%, var(--panel)); color: var(--soft); }
+.chips button.y.late { background: color-mix(in srgb, var(--right) 22%, var(--panel)); color: var(--ink); }
+.chips button.here { border-color: var(--ink); }
+.chips button.cut { border-color: var(--belt); }
+.mind { font-size: 14px; line-height: 1.5; margin-top: 14px; background: var(--bg); border-radius: 10px; padding: 12px 14px; height: 190px; overflow: auto; overflow-wrap: anywhere; }
+.mind hr { border: 0; border-top: 3px solid var(--belt); margin: 10px 0 4px; }
+.mind em { font-style: normal; font-weight: 700; color: var(--belt); display: block; margin-bottom: 6px; }
+.mind hr.try { border-color: var(--ink); } .mind em.try { color: var(--ink); }
+.mind .gone { opacity: .45; }
+math { font-size: 1.05em; }
+
+.fig { position: relative; height: 380px; margin-top: 12px; }
+.fig svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fig text { font-size: 14px; fill: var(--soft); }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 14px; border-radius: 8px; padding: 8px 12px; white-space: nowrap; display: none; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 12px; }
+.key.ln::before { height: 4px; vertical-align: 4px; }
+pre { background: var(--panel); border-radius: 12px; padding: 16px 18px; margin: 12px 0 0; overflow-x: auto; font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+.code { position: relative; }
+.code button { position: absolute; right: 8px; top: 8px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; font-size: 14px; min-height: 36px; padding: 0 12px; }
+details { border-top: 1px solid var(--line); padding: 14px 0; }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; font-weight: 600; min-height: 28px; }
+table { border-collapse: collapse; font-size: 14px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 12px 5px 0; white-space: nowrap; font-weight: 400; }
+th:first-child { text-align: left; } thead th { color: var(--soft); }
+.scroll { overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) { .play { display: none; } }
+@media (max-width: 1100px) { .score { margin-left: 0; } }
+@media (max-width: 900px) { .demo { grid-template-columns: minmax(0, 1fr); } .slide { max-width: none; } }
+@media (max-width: 600px) { .seg { width: 100%; } .seg button { flex: 1; padding: 0 6px; } .fig { height: 320px; } pre { font-size: 13px; } .code button { position: static; margin-top: 8px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Stop thinking once the answer is there</h1>
+<p class="lead">30 AIME questions. Each strip is Qwen3.6-35B thinking, coloured by its answer so far: <span class="key" style="--c:var(--wrong)">wrong</span> <span class="key" style="--c:var(--right)">right</span>. <span class="key cut" style="--c:var(--belt)">BELT</span> stops here.</p>
+
+<div class="bar">
+  <button class="play" id="play">Play</button>
+  <div class="seg" id="method" role="group" aria-label="Who decides where to stop">
+    <button data-m="belt" aria-pressed="true">BELT</button>
+    <button data-m="cap" aria-pressed="false">Fixed limit</button>
+    <button data-m="ent" aria-pressed="false">Answer entropy</button>
+  </div>
+  <div class="slide"><label for="save">Stop sooner</label><input id="save" type="range" min="0" max="70" step="1" list="own"><datalist id="own"></datalist></div>
+  <div class="score" aria-live="polite">
+    <div><b id="s1"></b><span>less thinking</span></div>
+    <div><b id="s2"></b><span id="s3"></span></div>
+  </div>
+</div>
+
+<div class="demo">
+  <svg id="rows" role="group" aria-label="Thinking of 30 questions, with the point where it stops"></svg>
+  <section class="one" aria-live="polite">
+    <h3><span id="name"></span><span><button id="prev" aria-label="Previous question">‹</button><button id="next" aria-label="Next question">›</button></span></h3>
+    <div class="ask" id="ask" tabindex="0"></div>
+    <div class="two" id="two"></div>
+    <p class="small">Its answer at every possible stop. Click one to read the thinking there.</p>
+    <div class="chips" id="chips"></div>
+    <div class="mind" id="mind" tabindex="0"></div>
+  </section>
+</div>
+
+<h2 id="finding">BELT against other ways to stop</h2>
+<p>Accuracy lost for the thinking saved. Higher is better.</p>
+<div class="bar"><div class="seg" id="bench" role="group" aria-label="Benchmark"></div></div>
+<div class="keys" id="keys"></div>
+<div class="fig" id="fig"><svg id="lines" role="img" aria-label="Accuracy change against thinking saved"></svg><div class="tip" id="tip"></div></div>
+
+<h2>Run it</h2>
+<p>An OpenAI-compatible server with vLLM and BELT, on two 48 GB GPUs. On three test questions it gave the same right answers with 3,234 thinking tokens instead of 16,587.</p>
+<div class="code"><pre><code>git clone -b exp/belt-tutorial-demo https://github.com/IINemo/thinkbooster
+cd thinkbooster
+pip install -r scripts/belt_qwen36/requirements.txt
+pip install --no-deps "lm-polygraph==0.7.0"
+bash scripts/belt_qwen36/serve.sh</code></pre></div>
+<div class="code"><pre><code>from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8001/v1", api_key="unused")
+r = client.chat.completions.create(
+    model="Qwen/Qwen3.6-35B-A3B-FP8",
+    messages=[{"role": "user", "content": "Find the remainder when 2^100 is divided by 7."}],
+    extra_body={"tts_strategy": "belt"},
+)
+print(r.choices[0].message.content)
+print(r.choices[0].tts_metadata["belt"])  # thinking_tokens, stopped_early</code></pre></div>
+
+<h2>Details</h2>
+<details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states after every fourth paragraph of thinking. It estimates whether the answer is right now, whether it would be right at the end, and whether it would still change. A policy turns those estimates into stop or continue. The language model itself is not changed.</p></details>
+<details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy asks for a trial answer and stops when the model is sure of it. Same answer again stops when the trial answer repeats. Both pay for their trial answers.</p></details>
+<details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. Thinking was limited to 16,384 tokens. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over 20 splits.</p><div class="scroll" id="table"></div></details>
+</main>
+<script>/*KATEX*/</script>
+<script>
+{
+const D = "DATA";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const num = n => Math.round(n).toLocaleString("en-US");
+const css = v => `var(--${v})`;
+
+// MathML needs no stylesheet or fonts. A formula cut in half stays as text.
+const tex = (s, display) => {
+  try { return katex.renderToString(s, {output: "mathml", displayMode: display}); } catch { return esc(s); }
+};
+const rich = s => s.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\[[^]+?\\\]|\\\([^]+?\\\))/).map((part, i) => {
+  if (i % 2 === 0) return esc(part).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  const two = part.startsWith("$$") || part.startsWith("\\");
+  return tex(two ? part.slice(2, -2) : part.slice(1, -1), part.startsWith("$$") || part.startsWith("\\["));
+}).join("");
+
+// Questions ordered by when the right answer is there for good: the strips form a staircase.
+const Q = D.questions;
+for (const q of Q) {
+  let k = q.stops.length;
+  if (q.ok) while (k > 0 && q.stops[k - 1].ok) k--;
+  q.settled = q.ok ? (k < q.stops.length ? q.stops[k].t : q.T) : 1e6 + q.T;
+}
+Q.sort((a, b) => a.settled - b.settled);
+const TOTAL = Q.reduce((s, q) => s + q.T, 0), FULL = Q.reduce((s, q) => s + q.ok, 0), MAX = Math.max(...Q.map(q => q.T));
+const SCORE = {belt: s => s.belt, cap: s => s.t, ent: s => s.ent};
+
+const cutAt = (method, threshold) => Q.map(q => q.stops.findIndex(s => SCORE[method](s) != null && SCORE[method](s) >= threshold));
+// Answer entropy also pays for the trial answers it asked for on the way.
+const spent = (cuts, method) => Q.reduce((sum, q, i) => {
+  const asked = method === "ent" ? (cuts[i] < 0 ? q.stops : q.stops.slice(0, cuts[i] + 1)).reduce((n, s) => n + s.ask, 0) : 0;
+  return sum + asked + (cuts[i] < 0 ? q.T : q.stops[cuts[i]].t);
+}, 0);
+const LEVELS = {};
+for (const m in SCORE) {
+  const values = [...new Set(Q.flatMap(q => q.stops.map(SCORE[m]).filter(v => v != null)))].sort((a, b) => b - a);
+  LEVELS[m] = [Infinity, ...values].map(v => { const cuts = cutAt(m, v); return {cuts, saved: 100 * (1 - spent(cuts, m) / TOTAL)}; });
+}
+const start = cutAt("belt", 0), startSaved = 100 * (1 - spent(start) / TOTAL);
+const state = {method: "belt", save: Math.round(startSaved), q: 0, look: null, clock: Infinity};
+const cuts = () => state.method === "belt" && state.save === Math.round(startSaved) ? start
+  : LEVELS[state.method].reduce((a, b) => Math.abs(b.saved - state.save) < Math.abs(a.saved - state.save) ? b : a).cuts;
+
+$("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
+const svg = $("rows");
+let H = 17;
+function drawRows() {
+  const W = svg.clientWidth, L = 42, R = 26, now = cuts(), x = t => L + (W - L - R) * t / MAX;
+  H = matchMedia("(max-width:900px)").matches ? 22 : 17;
+  const height = Q.length * H + 26, clock = state.clock;
+  svg.setAttribute("height", height);
+  svg.setAttribute("viewBox", `0 0 ${W} ${height}`);
+  svg.innerHTML = Q.map((q, i) => {
+    const y = i * H, stop = now[i] < 0 ? q.T : q.stops[now[i]].t, end = Math.min(stop, clock);
+    const t = [0, ...q.stops.map(s => s.t), q.T], edges = [0, ...t.slice(1).map((v, k) => (v + t[k]) / 2), q.T];
+    const ok = [0, ...q.stops.map(s => s.ok), q.ok];
+    for (let k = ok.length - 1; k > 0; k--) if (ok[k] === ok[k - 1]) { ok.splice(k, 1); edges.splice(k, 1); }
+    let bars = "";
+    for (let k = 0; k < ok.length; k++) {
+      const a = edges[k], b = edges[k + 1], c = ok[k] ? "right" : "wrong";
+      const part = (from, to, faint) => to > from ? `<rect x="${x(from)}" width="${x(to) - x(from) + .3}" y="${y + 3}" height="${H - 6}" style="fill:${css(c)}"${faint ? ` opacity=".2"` : ""}/>` : "";
+      bars += part(a, Math.min(b, end), 0) + (clock >= stop ? part(Math.max(a, stop), b, 1) : "");
+    }
+    const done = clock >= stop, ok1 = now[i] < 0 ? q.ok : q.stops[now[i]].ok;
+    const mark = done && now[i] >= 0 ? `<rect x="${x(stop) - 2}" width="4" y="${y}" height="${H}" rx="1" style="fill:${css("belt")};stroke:var(--bg);stroke-width:1"/>` : "";
+    return `<g class="r${i === state.q ? " on" : ""}" data-i="${i}" tabindex="${i === state.q ? 0 : -1}" role="button" aria-label="AIME ${q.n}, ${ok1 ? "right" : "wrong"} answer">`
+      + `<rect class="hit" x="0" y="${y}" width="${W}" height="${H}" fill="transparent"/><text class="lab" x="${L - 6}" y="${y + H / 2 + 4.5}" text-anchor="end">${q.n}</text>${bars}${mark}`
+      + (done ? `<text x="${W - R + 8}" y="${y + H / 2 + 5}" style="fill:${css(ok1 ? "right" : "soft")};font-weight:700">${ok1 ? "✓" : "✗"}</text>` : "") + `</g>`;
+  }).join("") + (W < 420 ? [0, 8000, 16000] : [0, 4000, 8000, 12000, 16000]).map((t, k) => `<text x="${x(t)}" y="${height - 6}" text-anchor="${k ? "middle" : "start"}">${k ? num(t) : "0 tokens"}</text>`).join("");
+}
+function drawScore() {
+  const now = cuts(), right = Q.reduce((s, q, i) => s + (now[i] < 0 ? q.ok : q.stops[now[i]].ok), 0);
+  $("s1").textContent = Math.round(100 * (1 - spent(now, state.method) / TOTAL)) + "%";
+  $("s2").textContent = `${right} of ${Q.length} right`;
+  $("s3").textContent = `${FULL} with full thinking`;
+  $("save").value = state.save;
+  for (const b of $("method").children) b.setAttribute("aria-pressed", b.dataset.m === state.method);
+}
+const result = (title, a, ok, t) => `<div>${title}<b>${a ?? "no answer"}<i class="${ok ? "ok" : "no"}">${ok ? "✓" : "✗"}</i></b>${num(t)} tokens</div>`;
+function drawOne() {
+  const q = Q[state.q], cut = cuts()[state.q], k = state.look ?? cut, s = q.stops[k];
+  const who = {belt: "With BELT", cap: "Fixed limit", ent: "Answer entropy"}[state.method];
+  $("name").textContent = `AIME ${q.n.replace("-", ", question ")}`;
+  $("ask").innerHTML = rich(q.q);
+  $("two").innerHTML = (s ? result(state.look == null ? who : "Stopped here", s.a, s.ok, s.t) : result(who, q.a, q.ok, q.T)) + result("Full thinking", q.a, q.ok, q.T);
+  $("chips").innerHTML = q.stops.map((s, i) => `<button class="${s.ok ? "y" : ""}${cut >= 0 && i > cut ? " late" : ""}${i === cut ? " cut" : i === k ? " here" : ""}" data-k="${i}" aria-label="Stop after ${num(s.t)} tokens: ${s.a ?? "no answer"}, ${s.ok ? "right" : "wrong"}">${s.a ?? "–"}</button>`).join("");
+  const free = state.look == null ? "" : ` class="try"`;
+  $("mind").innerHTML = s
+    ? `${rich(s.pre)}<hr${free}><em${free}>${state.look == null ? "Stops here" : "If it stopped here"}: ${num(q.T - s.t)} tokens saved</em><div class="gone">${rich(s.post)} …</div>`
+    : `It keeps thinking to the end here: no stop was safe enough.`;
+  const hr = $("mind").querySelector("hr");
+  $("mind").scrollTop = hr ? Math.max(0, hr.offsetTop - $("mind").offsetTop - 70) : 0;
+}
+let playing = 0;
+const draw = () => { drawRows(); drawScore(); drawOne(); };
+const halt = () => { playing++; state.clock = Infinity; };
+const pick = i => { halt(); state.q = (i + Q.length) % Q.length; state.look = null; drawRows(); drawOne(); };
+
+svg.onpointerdown = () => { playing++; };
+svg.onpointercancel = () => { halt(); drawRows(); };
+svg.onclick = e => { const g = e.target.closest(".r"); if (g) { pick(+g.dataset.i); if (innerWidth <= 900) document.querySelector(".one").scrollIntoView({behavior: "smooth", block: "start"}); } };
+svg.onkeydown = e => { const d = {ArrowDown: 1, ArrowUp: -1}[e.key]; if (d) { e.preventDefault(); pick(state.q + d); svg.querySelector(".on").focus(); } };
+$("prev").onclick = () => pick(state.q - 1);
+$("next").onclick = () => pick(state.q + 1);
+$("chips").onclick = e => { const b = e.target.closest("button"); if (b) { const k = +b.dataset.k; state.look = k === cuts()[state.q] ? null : k; drawOne(); $("chips").children[k].focus(); } };
+$("save").oninput = e => { state.save = +e.target.value; state.look = null; halt(); draw(); };
+$("method").onclick = e => { const b = e.target.closest("button"); if (b) { if (b.dataset.m === "belt" && state.method === "belt") state.save = Math.round(startSaved); state.method = b.dataset.m; state.look = null; halt(); draw(); } };
+$("play").onclick = () => {
+  const run = ++playing, t0 = performance.now(), last = Math.max(...cuts().map((c, i) => c < 0 ? Q[i].T : Q[i].stops[c].t));
+  const step = t => {
+    if (run !== playing) return;
+    state.clock = last * (t - t0) / 6000;
+    if (state.clock >= last) state.clock = Infinity;
+    drawRows();
+    if (state.clock !== Infinity) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+};
+const rowsRO = new ResizeObserver(drawRows);
+rowsRO.observe(svg.parentElement);
+
+// Comparison chart
+const LINE = {belt: "BELT", entropy: "Answer entropy", repeat: "Same answer again", cap: "Fixed limit"};
+let bench = 0, upTo = 60;
+const F = D.frontier;
+$("bench").innerHTML = F.map((f, i) => `<button data-i="${i}" aria-pressed="${i === 0}">${esc(f.name)}</button>`).join("");
+$("keys").innerHTML = Object.entries(LINE).map(([k, v]) => `<span class="key ln" style="--c:${css(k)}">${v}</span>`).join("");
+let geo;
+function drawLines() {
+  const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = F[bench], m = {l: 52, r: 16, t: 14, b: 44};
+  const pts = k => [[0, 0], ...f.lines[k].filter(p => p[0] <= upTo + 1)];
+  const low = Math.min(...Object.keys(LINE).flatMap(k => pts(k).map(p => p[1])));
+  const step = [1, 2, 5, 10, 20].find(v => -low / v <= 5), bottom = Math.floor(low / step) * step, top = Math.max(0.5, ...Object.keys(LINE).flatMap(k => pts(k).map(p => p[1])));
+  const x = v => m.l + (W - m.l - m.r) * v / (upTo + 1), y = v => m.t + (Hh - m.t - m.b) * (top - v) / (top - bottom);
+  geo = {x, pts};
+  let out = "";
+  for (let v = bottom; v <= 0; v += step) out += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:${css(v ? "line" : "soft")}"/><text x="${m.l - 8}" y="${y(v) + 5}" text-anchor="end">${v ? "−" + -v : "0"}</text>`;
+  for (let v = 0; v <= upTo; v += 10) out += `<text x="${x(v)}" y="${Hh - m.b + 20}" text-anchor="middle">${v}%</text>`;
+  out += `<text x="${W - m.r}" y="${Hh - 4}" text-anchor="end">thinking saved</text><text x="${m.l + 8}" y="${y(bottom) - 8}">points of accuracy, from ${f.acc}%</text>`;
+  for (const k of Object.keys(LINE).reverse()) out += `<polyline fill="none" stroke-linejoin="round" style="stroke:${css(k)};stroke-width:${k === "belt" ? 4 : 2}" points="${pts(k).map(p => x(p[0]) + "," + y(p[1])).join(" ")}"/>`;
+  s.innerHTML = out + `<line id="hair" y1="${m.t}" y2="${Hh - m.b}" style="stroke:var(--soft);display:none"/>`;
+}
+$("fig").onpointerdown = $("fig").onpointermove = e => {
+  const box = $("fig").getBoundingClientRect(), {x, pts} = geo, px = e.clientX - box.left;
+  const at = pts("belt").slice(1).reduce((a, b) => Math.abs(x(b[0]) - px) < Math.abs(x(a[0]) - px) ? b : a)[0];
+  const value = k => pts(k).reduce((a, b) => Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a)[1];
+  const tip = $("tip"), hair = $("hair");
+  hair.style.display = tip.style.display = "block";
+  hair.setAttribute("x1", x(at)); hair.setAttribute("x2", x(at));
+  tip.innerHTML = `<b>${Math.round(at)}% saved</b><br>` + Object.entries(LINE).map(([k, v]) => `${v}: ${value(k) > 0 ? "+" : value(k) < 0 ? "−" : ""}${Math.abs(value(k)).toFixed(1)}`).join("<br>");
+  tip.style.left = (x(at) > tip.offsetWidth + 64 ? x(at) - tip.offsetWidth - 12 : x(at) + 12) + "px"; tip.style.bottom = "72px";
+};
+$("fig").onpointerleave = e => { if (e.pointerType === "touch") return; $("hair").style.display = $("tip").style.display = "none"; };
+$("bench").onclick = e => { const b = e.target.closest("button"); if (!b) return; bench = +b.dataset.i; for (const c of $("bench").children) c.setAttribute("aria-pressed", c === b); drawLines(); };
+$("table").innerHTML = F.map(f => {
+  const at = [20, 30, 40, 50, 60], value = (k, v) => f.lines[k].reduce((a, b) => Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a)[1];
+  return `<table><thead><tr><th>${esc(f.name)}, ${f.acc}%</th>${at.map(v => `<th>${v}% saved</th>`).join("")}</tr></thead><tbody>${Object.entries(LINE).map(([k, n]) => `<tr><th>${n}</th>${at.map(v => `<td>${value(k, v).toFixed(1).replace("-", "−")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}).join("");
+const lineRO = new ResizeObserver(drawLines);
+if (F.length) lineRO.observe($("fig"));
+
+for (const c of document.querySelectorAll(".code")) {
+  const b = document.createElement("button");
+  b.textContent = "Copy";
+  b.onclick = () => navigator.clipboard.writeText(c.querySelector("code").textContent).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }).catch(() => {});
+  c.append(b);
+}
+draw();
+}
+</script>
+</body>
+</html>
