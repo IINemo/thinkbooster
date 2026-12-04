@@ -76,8 +76,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .task { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 8px 32px; align-items: start; }
 .one h3 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .one h3 span:last-child { white-space: nowrap; }
-.one h3 button { border: 0; background: none; width: 40px; height: 36px; border-radius: 8px; font-size: 20px; }
-.one h3 button:hover { background: var(--bg); }
+.one h3 button { border: 1px solid var(--line); background: var(--bg); min-height: 40px; border-radius: 10px; padding: 0 14px; margin-left: 8px; font-size: 15px; font-weight: 600; }
+#next { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.one h3 button:hover { border-color: var(--ink); }
 .ask { margin: 4px 0 14px; font-size: 16px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .two div { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--soft); }
@@ -119,7 +120,7 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 @media (prefers-reduced-motion: reduce) { .play { display: none; } }
 @media (max-width: 1100px) { .score { margin-left: 0; } }
 @media (max-width: 900px) { .task, .mind { grid-template-columns: minmax(0, 1fr); } .slide { max-width: none; } }
-@media (max-width: 600px) { main { display: flex; flex-direction: column; } .top { order: -4; } .top + .lead { order: -3; } .one { order: -2; margin-top: 14px; padding: 14px 16px 16px; } .bar { order: -1; } .score { gap: 20px; } .score b { font-size: 24px; } .verdict { font-size: 17px; padding: 8px 12px; } #model { flex: none; width: auto; white-space: nowrap; }
+@media (max-width: 600px) { .one h3 { flex-wrap: wrap; } .one h3 span:last-child { display: flex; gap: 8px; width: 100%; } .one h3 button { flex: 1; margin: 0; min-height: 44px; } main { display: flex; flex-direction: column; } .top { order: -4; } .top + .lead { order: -3; } .one { order: -2; margin-top: 14px; padding: 14px 16px 16px; } .bar { order: -1; } .score { gap: 20px; } .score b { font-size: 24px; } .verdict { font-size: 17px; padding: 8px 12px; } #model { flex: none; width: auto; white-space: nowrap; }
   .seg { width: 100%; } .seg button { flex: 1; padding: 0 6px; } #model button { flex: none; padding: 0 12px; } .fig { height: 320px; } pre { font-size: 13px; } .code button { position: static; margin-top: 8px; } }
 </style>
 </head>
@@ -146,7 +147,7 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 <section class="one">
   <div class="task">
     <div>
-      <h3><span id="name"></span><span><button id="prev" aria-label="Previous question">‹</button><button id="next" aria-label="Next question">›</button></span></h3>
+      <h3><span id="name"></span><span><button id="prev">← Previous</button><button id="next">Next question →</button></span></h3>
       <div class="ask" id="ask"></div>
     </div>
     <div class="two" id="two"></div>
@@ -374,7 +375,7 @@ const result = (title, a, ok, t) => `<div>${title}<b>${a ?? "no answer"}<i class
 function drawOne() {
   const q = Q[state.q], cut = cuts()[state.q], k = state.look ?? cut, s = q.stops[k];
   const who = state.method === "belt" ? "With BELT" : WHO()[state.method];
-  $("name").textContent = `Question ${state.q + 1}${q.n ? ` (${q.n})` : ""}`;
+  $("name").textContent = `Question ${state.q + 1} of ${Q.length}${q.n ? ` (${q.n})` : ""}`;
   $("ask").innerHTML = rich(q.q);
   $("two").innerHTML = (s ? result(state.look == null ? who : "Stopped here", s.a, s.ok, s.t) : result(who, q.a, q.ok, q.T)) + result("Full thinking", q.a, q.ok, q.T);
   $("mind").innerHTML = !q.stops.some(s => s.pre) ? "" : s
