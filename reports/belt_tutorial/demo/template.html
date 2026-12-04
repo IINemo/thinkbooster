@@ -121,7 +121,7 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 <main>
 <div class="top"><h1>Stop thinking once the answer is there</h1>
 <div class="picks"><div class="seg" id="model" role="group" aria-label="Model"></div><div class="seg" id="set" role="group" aria-label="Questions"></div></div></div>
-<p class="lead">Each row is one maths question. <span id="llm"></span> thinks from left to right, and the colour shows whether its answer would be right if it stopped there.</p>
+<p class="lead">Each row is one <b id="what"></b>. <span id="llm"></span> thinks from left to right; the colour shows if its answer is right at that point.</p>
 
 <div class="bar">
   <button class="play" id="play">Play</button>
@@ -158,8 +158,9 @@ th:first-child { text-align: left; } thead th { color: var(--soft); }
 </div>
 
 <h2 id="finding"></h2>
-<p>Points of accuracy lost as more thinking is skipped. Higher is better.</p>
+<p class="lead"><span id="about"></span> Points of accuracy lost as more thinking is skipped; higher is better.</p>
 <div class="keys" id="keys"></div>
+<p class="small lead"><b>Answer repeats:</b> stop once the model gives the same trial answer several times in a row. <b id="ent2"></b><b>:</b> stop once it is sure of its trial answer.</p>
 <div class="fig" id="fig"><svg id="lines" role="img" aria-label="Accuracy change against thinking saved"></svg><div class="tip" id="tip"></div></div>
 
 <h2>Run it</h2>
@@ -182,7 +183,7 @@ print(r.choices[0].tts_metadata["belt"])  # thinking_tokens, stopped_early</code
 
 <h2>Details</h2>
 <details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states after every fourth paragraph of thinking. It estimates whether the answer is right now, whether it would be right at the end, and whether it would still change. A policy turns those estimates into stop or continue. This is BELT-B, which the rows above and the server use. BELT-H decides from the probe’s full hidden state instead. The language model itself is not changed.</p></details>
-<details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy (or confidence) asks for a trial answer and stops when the model is sure of it. Same answer again stops when the trial answer repeats. Both pay for their trial answers.</p></details>
+<details><summary>What the other methods do</summary><p>Fixed limit stops every question after the same number of tokens, at the next point where a stop is possible. Answer entropy (or confidence) asks for a trial answer and stops when the model is sure of it. Answer repeats stops once the trial answer has stayed the same several times in a row. Both pay for their trial answers.</p></details>
 <details><summary>How the numbers were measured</summary><p>The strips replay one recorded run, so nothing is generated in your browser. A strip changes colour halfway between two possible stops. BELT opens at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over random splits. <span id="note"></span></p></details>
 <details><summary>All results, with the other benchmarks</summary><p id="others"></p><div class="scroll" id="table"></div></details>
 </main>
@@ -241,6 +242,9 @@ function load() {
   Object.assign(state, {method: "belt", save: Math.round(startSaved), q: 0, look: null});
   $("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
   $("llm").textContent = M().name;
+  $("what").textContent = S().what;
+  $("about").textContent = S().about;
+  $("ent2").textContent = M().ent;
   $("note").textContent = M().note;
   $("method").querySelector("[data-m=ent]").textContent = M().ent;
   $("finding").textContent = S().finding;
@@ -330,7 +334,7 @@ $("play").onclick = () => {
 const rowsRO = new ResizeObserver(drawRows);
 
 // Comparison chart
-const LINE = {belt: "BELT-B", belth: "BELT-H", entropy: "", repeat: "Same answer again", cap: "Fixed limit"};
+const LINE = {belt: "BELT-B", belth: "BELT-H", entropy: "", repeat: "Answer repeats", cap: "Fixed limit"};
 const upTo = 60;
 const lineNames = (m = M()) => ({...LINE, entropy: m.ent});
 let geo;

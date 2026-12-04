@@ -99,6 +99,7 @@ def questions(run, tok, policy, label):
 def frontier(name, path):
     r = json.loads(Path(path).read_text())
     return {"name": name, "acc": round(100 * r["accuracy"], 1),
+            "size": f"{r['problems']} problems, {r['chains'] // r['problems']} runs each",
             "lines": {line: [[round(p["saved"], 1), round(p["change"], 2)] for p in r["rules"][rule]]
                       for rule, line in LINES.items()}}
 
@@ -129,7 +130,8 @@ def main():
         name, run, path = item.split("=")
         f = frontier(name, path)
         results.append(f)
-        sets.append({"name": name, "finding": finding(f), "chart": f, "questions": questions(Path(run), tok, policy, name)})
+        sets.append({"name": name, "finding": finding(f), "chart": f,
+                     "what": f"{name} question", "about": f"Qwen3.6-35B on {name}, {f['size']}.", "questions": questions(Path(run), tok, policy, name)})
     results += [frontier(*item.split("=")) for item in args.table]
     models = [{
         "name": "Qwen3.6-35B", "ent": "Answer entropy", "sets": sets, "all": results,
