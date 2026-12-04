@@ -4,7 +4,8 @@
 #   GPU=0 setsid nohup bash scripts/belt_qwen36/run_batch_queue.sh <queue-file> > log 2>&1 &
 #
 # Each queue line is "<dataset> <seed>". gen (vLLM) writes the runs and forced
-# answers; force only redoes the forced answers of a finished gen; score (reader
+# answers; force only redoes the forced answers of a finished gen; free writes full
+# answers at the same points; score (reader
 # and truncated backbone) writes results.json and metrics.json and needs two GPUs:
 # SCORE_GPUS=0,1. Finished stages are skipped, so a queue can be restarted.
 # STAGES="gen force" leaves scoring for later.
@@ -17,7 +18,7 @@ source "$ROOT/env_eval.sh"
 export TOKENIZERS_PARALLELISM=false
 cd "$REPO"
 POLICY=$ROOT/policies/belt_b_qvrs_l04.json
-declare -A DONE=([gen]=rows.jsonl [force]=forced_tail.jsonl [score]=metrics.json)
+declare -A DONE=([gen]=rows.jsonl [force]=forced_tail.jsonl [free]=free_tail.jsonl [score]=metrics.json)
 while read -r dataset seed extra; do
     [[ -z "${dataset:-}" || "$dataset" == \#* ]] && continue
     out="$ROOT/runs/$dataset/natural/seed$seed"
