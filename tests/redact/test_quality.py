@@ -113,3 +113,51 @@ def test_flops_for_grouped_query_attention():
 
     # Eight Q heads share two KV heads. Both matmuls run for all eight Q heads.
     assert attention_matmul_flops((1, 8, 3, 4), (1, 2, 5, 4), (1, 2, 5, 6)) == 2400
+
+
+def test_dense_shape_reuse_matches_full_forward_measurements():
+    import runpy
+    from pathlib import Path
+
+    from transformers import Qwen2Config, Qwen2ForCausalLM
+
+    from thinkbooster.redact.generation import forward_flop_counter
+
+    study = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "examples/redact_quality_study.py")
+    )
+    cfg = Qwen2Config(
+        vocab_size=16,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        eos_token_id=None,
+        pad_token_id=0,
+    )
+    model = Qwen2ForCausalLM(cfg).eval()
+    examples = [
+        torch.tensor([[1, 2, 3]]),
+        torch.tensor([[4, 5, 6]]),
+        torch.tensor([[4, 5]]),
+    ]
+    values = []
+    for ids in examples:
+        with forward_flop_counter() as counter:
+            tokens = model.generate(
+                ids,
+                attention_mask=torch.ones_like(ids),
+                max_new_tokens=3,
+                do_sample=False,
+            )
+        values.append((tokens, counter.get_total_flops()))
+    meter = study["DenseForwardMeter"](model)
+    for ids, (expected, flops) in zip(examples, values, strict=True):
+        before = meter.total
+        tokens = model.generate(
+            ids, attention_mask=torch.ones_like(ids), max_new_tokens=3, do_sample=False
+        )
+        assert torch.equal(tokens, expected)
+        assert meter.total - before == flops > 0
+    assert 0 < len(meter.shapes) < 9

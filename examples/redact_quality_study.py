@@ -6,11 +6,13 @@ import json
 import random
 import time
 from copy import deepcopy
+from functools import wraps
 from pathlib import Path
 
 from hydra import compose, initialize_config_dir
 
 from thinkbooster.redact.evaluation import generator, run_comparison
+from thinkbooster.redact.generation import forward_flop_counter
 
 
 def select_games(data_dir, split, excluded, limit, seed):
@@ -29,6 +31,58 @@ def select_games(data_dir, split, excluded, limit, seed):
     return [rng.choice(group) for group in groups[:limit]]
 
 
+class DenseForwardMeter:
+    """Measure every new forward shape once for a homogeneous dense Qwen2 model.
+
+    The study uses single, unpadded prompts, a dynamic KV cache and no sliding
+    attention. For a given model the matmul counts are invariant to token IDs.
+    """
+
+    def __init__(self, model):
+        self.total = 0
+        self.shapes = {}
+        if model.config.model_type != "qwen2" or getattr(
+            model.config, "use_sliding_window", False
+        ):
+            raise ValueError("Shape reuse requires dense Qwen2 with full attention")
+        forward = model.forward
+
+        @wraps(forward)
+        def measured(*args, **kwargs):
+            ids = kwargs.get("input_ids")
+            mask = kwargs.get("attention_mask")
+            keep = kwargs.get("logits_to_keep", 0)
+            key = None
+            if (
+                not args
+                and ids is not None
+                and ids.shape[0] == 1
+                and mask is not None
+                and mask.ndim == 2
+                and isinstance(keep, int)
+            ):
+                key = (
+                    tuple(ids.shape),
+                    tuple(mask.shape),
+                    keep,
+                    ids.device,
+                    type(kwargs.get("past_key_values")),
+                )
+            if key in self.shapes:
+                output = forward(*args, **kwargs)
+                count = self.shapes[key]
+            else:
+                with forward_flop_counter() as counter:
+                    output = forward(*args, **kwargs)
+                count = counter.get_total_flops()
+                if key is not None:
+                    self.shapes[key] = count
+            self.total += count
+            return output
+
+        model.forward = measured
+
+
 class TimedGreedyModel:
     """Reuse identical HF generations across policies; charge each use in full."""
 
@@ -38,7 +92,9 @@ class TimedGreedyModel:
         load_cfg = deepcopy(cfg)
         if activate:
             load_cfg.device = "cpu"
+        load_cfg.measure_flops = False
         self.generate = generator(load_cfg)
+        self.meter = DenseForwardMeter(self.generate.model)
         self.cache = {}
         self.seconds = 0.0
 
@@ -53,10 +109,12 @@ class TimedGreedyModel:
         if key not in self.cache:
             if self.activate:
                 self.activate(self)
+            previous_flops = self.meter.total
             start = time.monotonic()
             turn = self.generate(
                 messages, limit, "entropy" if metric else None, tools, **kwargs
             )
+            turn.flops = self.meter.total - previous_flops
             self.cache[key] = turn, time.monotonic() - start
         turn, seconds = self.cache[key]
         self.seconds += seconds

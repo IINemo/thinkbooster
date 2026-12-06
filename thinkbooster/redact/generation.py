@@ -151,6 +151,27 @@ def attention_matmul_flops(query, key, value, *args, **kwargs):
     return 2 * batch * query_heads * queries * keys * (head_dim + value_dim)
 
 
+def forward_flop_counter():
+    import torch
+    from torch.utils.flop_counter import FlopCounterMode
+
+    # The stock fused-attention formula in PyTorch 2.9 assumes
+    # equal Q and KV head counts. Qwen2.5 shares KV heads.
+    fused_ops = (
+        "_scaled_dot_product_flash_attention",
+        "_scaled_dot_product_efficient_attention",
+        "_scaled_dot_product_cudnn_attention",
+    )
+    return FlopCounterMode(
+        display=False,
+        custom_mapping={
+            getattr(torch.ops.aten, name): attention_matmul_flops
+            for name in fused_ops
+            if hasattr(torch.ops.aten, name)
+        },
+    )
+
+
 class HFActionGenerator:
     """Greedy complete turns with raw pre-sampling logits from a causal LM."""
 
@@ -199,23 +220,7 @@ class HFActionGenerator:
             )
         counter = nullcontext()
         if self.measure_flops:
-            from torch.utils.flop_counter import FlopCounterMode
-
-            # The stock fused-attention formula in PyTorch 2.9 assumes
-            # equal Q and KV head counts. Qwen2.5 shares KV heads.
-            fused_ops = (
-                "_scaled_dot_product_flash_attention",
-                "_scaled_dot_product_efficient_attention",
-                "_scaled_dot_product_cudnn_attention",
-            )
-            counter = FlopCounterMode(
-                display=False,
-                custom_mapping={
-                    getattr(torch.ops.aten, name): attention_matmul_flops
-                    for name in fused_ops
-                    if hasattr(torch.ops.aten, name)
-                },
-            )
+            counter = forward_flop_counter()
         with torch.inference_mode(), counter:
             output = self.model.generate(
                 ids,
