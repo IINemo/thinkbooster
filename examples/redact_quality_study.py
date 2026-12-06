@@ -5,6 +5,7 @@ import hashlib
 import json
 import random
 import time
+from copy import deepcopy
 from pathlib import Path
 
 from hydra import compose, initialize_config_dir
@@ -31,8 +32,13 @@ def select_games(data_dir, split, excluded, limit, seed):
 class TimedGreedyModel:
     """Reuse identical HF generations across policies; charge each use in full."""
 
-    def __init__(self, cfg):
-        self.generate = generator(cfg)
+    def __init__(self, cfg, activate=None):
+        self.activate = activate
+        self.device = cfg.device
+        load_cfg = deepcopy(cfg)
+        if activate:
+            load_cfg.device = "cpu"
+        self.generate = generator(load_cfg)
         self.cache = {}
         self.seconds = 0.0
 
@@ -45,6 +51,8 @@ class TimedGreedyModel:
             ).encode()
         ).digest()
         if key not in self.cache:
+            if self.activate:
+                self.activate(self)
             start = time.monotonic()
             turn = self.generate(
                 messages, limit, "entropy" if metric else None, tools, **kwargs
@@ -63,6 +71,11 @@ def main():
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--small-device", default="cuda:0")
     parser.add_argument("--large-device", default="cuda:0")
+    parser.add_argument(
+        "--swap-models",
+        action="store_true",
+        help="Keep only the active model on GPU and retain both original weight dtypes",
+    )
     args = parser.parse_args()
     mini = args.setting == "minigrid"
     with initialize_config_dir(
@@ -125,9 +138,19 @@ def main():
         ]
     models = {}
 
+    def activate(model):
+        if str(model.generate.model.device) == model.device:
+            return
+        for other in models.values():
+            if other is not model and other.generate.model.device.type != "cpu":
+                other.generate.model.to("cpu")
+        model.generate.model.to(model.device)
+
     def model_factory(model_cfg):
         if model_cfg.model not in models:
-            models[model_cfg.model] = TimedGreedyModel(model_cfg)
+            models[model_cfg.model] = TimedGreedyModel(
+                model_cfg, activate if args.swap_models else None
+            )
         return models[model_cfg.model]
 
     completed = 0
