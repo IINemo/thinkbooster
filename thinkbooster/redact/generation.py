@@ -12,6 +12,7 @@ from lm_polygraph.estimators import (
     MeanTokenEntropy,
     Perplexity,
 )
+from openai import BadRequestError, UnprocessableEntityError
 
 
 class ActionEvidenceError(ValueError):
@@ -65,14 +66,23 @@ class APIActionGenerator:
             raise ActionEvidenceError(
                 "Exact MTE requires full logits. Use the HF backend."
             )
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            max_tokens=max_tokens,
-            temperature=self.temperature,
-            logprobs=bool(metric),
-            **(tools or {}),
-        )
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=self.temperature,
+                stream=False,
+                logprobs=bool(metric),
+                **(tools or {}),
+            )
+        except (BadRequestError, UnprocessableEntityError) as exc:
+            if metric and "logprob" in exc.message.lower():
+                raise ActionEvidenceError(
+                    "Endpoint rejected action logprobs for this request. "
+                    "Use a backend that supplies probabilities for the action format."
+                ) from exc
+            raise
         choice = response.choices[0]
         message = choice.message.model_dump(
             include={"role", "content", "tool_calls"}, exclude_none=True

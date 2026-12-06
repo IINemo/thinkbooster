@@ -165,3 +165,37 @@ def test_expert_endpoint_uses_independent_credentials(test_client):
         ("openai", "http://large.test/v1", "unused"),
     ]
     assert len(small_requests) == len(large_requests) == 2
+
+
+def test_endpoint_rejecting_tool_logprobs_reports_capability_error(test_client):
+    def respond(request):
+        payload = json.loads(request.content)
+        if payload.get("logprobs"):
+            return httpx.Response(
+                400, json={"error": {"message": "logprobs not supported with tools"}}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"index": 0, "message": msg("think"), "finish_reason": "stop"}
+                ],
+                "usage": {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 1,
+                    "total_tokens": 6,
+                },
+            },
+        )
+
+    client = OpenAI(
+        api_key="local",
+        http_client=httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+    with (
+        client,
+        patch.object(strategy_manager, "_get_or_create_client", return_value=client),
+    ):
+        response = test_client.post("/v1/redact/chat/completions", json=body())
+    assert response.status_code == 422
+    assert "Endpoint rejected action logprobs" in response.json()["detail"]

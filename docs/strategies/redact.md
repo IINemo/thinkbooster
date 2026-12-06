@@ -71,3 +71,5 @@ python -m pytest tests/redact tests/service_app/test_redact.py
 The CPU tests exercise a complete DoorKey episode, isolated model histories, the threshold boundary, score alignment, token accounting, calibration and publication of the selected tool action. To run the live HTTP test, set `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `REDACT_SMALL_MODEL` and `REDACT_LARGE_MODEL`, then run `python -m pytest tests/redact -m integration`.
 
 For a local Qwen checkpoint with its tool template, set `REDACT_HF_TOOL_MODEL` and run `python -m pytest tests/redact/test_redact_backends.py -m integration` to verify exact entropy over a generated function call.
+
+A [measured four-policy comparison](../evaluation/results/redact_minigrid.md) includes per-model token counts, timings and the command used for the two evaluation episodes.
