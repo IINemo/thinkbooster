@@ -91,6 +91,24 @@ python examples/redact_quality_study.py constrained --data-dir ~/.cache/alfworld
 python examples/redact_quality_study.py minigrid --paper-html /tmp/redact-paper.html --output-dir study
 ```
 
+The following calculation reads the primary result and compares the expert on the same games across the two decoders.
+
+```python
+import json
+from pathlib import Path
+
+from thinkbooster.redact.comparison import paired_success
+
+free = json.loads(Path("study/free-perplexity.json").read_text())
+legal = json.loads(Path("study/constrained-perplexity.json").read_text())
+print(free["paired_success"]["small_only"])
+print(paired_success(
+    legal["results"]["large_only"]["episodes"],
+    free["results"]["large_only"]["episodes"],
+    "game",
+))
+```
+
 The primary comparison is PPL against small-only on matched free-decoding ALFWorld games. A positive lower 95% confidence bound for the success-rate difference supports a quality improvement. The report counts gains (only ReDAct wins) and losses (only the reference wins), computes a conservative paired interval from simultaneous exact bounds and reports the two-sided exact McNemar test. SP, MTE and the constrained variants are additional comparisons. For the paper's efficiency claim we examine PPL against large-only, the observed delegation rate and FLOPs together. Our operating criteria are a success-rate lower bound above −5 percentage points, a delegation rate from 12% to 18% and lower compute. The tolerance and margin are choices for this study. Estimates on two MiniGrid seeds are descriptive.
 
 We verified that the 20-action horizon permits a win on each evaluation game. Replaying the shipped ALFWorld walkthroughs through TextWorld reached its win flag in all 45 games. The median route used six actions and the range was three to nine. In MiniGrid, breadth-first search over position, orientation, key possession and open-door state yielded routes that won in the real environment in 20 actions on seed 42 and 10 on seed 43. The two calibration routes took 16 and 14 actions. The models receive only their regular observations and instructions.
