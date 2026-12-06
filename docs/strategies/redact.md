@@ -51,11 +51,11 @@ Run these commands from a source checkout. The example loads the model revisions
 
 ```sh
 pip install -e '.[dev,minigrid]'
-python examples/redact_minigrid.py task=calibrate target=1 output=calibration.json
-python examples/redact_minigrid.py calibration_file=calibration.json output=results.json
+python scripts/run_tts_eval.py --config-path ../config --config-name redact_minigrid strategy=redact task=calibrate target=1 output=calibration.json
+python scripts/run_tts_eval.py --config-path ../config --config-name redact_minigrid strategy=redact calibration_file=calibration.json output=results.json
 ```
 
-Omit `calibration_file` for a single combined run. Override `small.device` and `large.device` with `cuda` or `mps` as appropriate. API backends accept `small.backend=api small.model=MODEL +small.base_url=URL +small.api_key_env=VARIABLE` and corresponding large-model overrides. Configure credentials through the named environment variable. The default API temperature and local greedy decoding make model settings comparable.
+The shorter entry points `examples/redact_minigrid.py` and `examples/redact_alfworld.py` use the same environment presets and accept the same parameter overrides. Omit `calibration_file` for a single combined run. Override `small.device` and `large.device` with `cuda` or `mps` as appropriate. API backends accept `small.backend=api small.model=MODEL +small.base_url=URL +small.api_key_env=VARIABLE` and corresponding large-model overrides. Configure credentials through the named environment variable. The default API temperature and local greedy decoding make model settings comparable.
 
 Calibration runs only the small model. For each observed score, count the strictly greater scores across all calibration episodes and divide by the number of episodes. Choose the threshold closest to the requested number of deferrals per episode, preferring fewer deferrals in a tie. A random policy draws once per decision, including an invalid proposal, and uses the target divided by the mean calibration episode length. Each final invalid proposal counts in the length even though it has no uncertainty score. Version 2 calibration files preserve these decisions as JSON nulls. Refit older files before comparing random budgets. Set `target_rate=0.15` to derive the target count from the observed calibration length. The resulting evaluation rate can change when the expert changes the trajectory. Replay checks the small-model configuration, metric, generation limits and disjoint evaluation seeds. Use `strategy.threshold=VALUE` for a manual operating point in the comparison.
 
@@ -68,8 +68,8 @@ The text runner opens a named `game.tw-pddl` in TextWorld using ALFWorld's objec
 ```sh
 pip install -e '.[dev,alfworld]'
 alfworld-download
-python examples/redact_alfworld.py task=calibrate target=1 output=alfworld-calibration.json
-python examples/redact_alfworld.py calibration_file=alfworld-calibration.json output=alfworld-results.json
+python scripts/run_tts_eval.py --config-path ../config --config-name redact_alfworld strategy=redact task=calibrate target=1 output=alfworld-calibration.json
+python scripts/run_tts_eval.py --config-path ../config --config-name redact_alfworld strategy=redact calibration_file=alfworld-calibration.json output=alfworld-results.json
 ```
 
 The default calibration uses two games from `valid_seen`. All four policies replay the same two `valid_unseen` games with a 50-action budget. The JSON report records each game's split/task/trial ID. Override `calibration_games` and `evaluation_games` to select other disjoint games. Set `data_dir=/path/to/json_2.1.1` if the split directories are outside the default ALFWorld data location. The runner shares model, metric, threshold, token accounting and output options with MiniGrid. Each environment requires its own calibration. The measured runs report success, routing decisions, latency and per-model token counts for two Qwen2.5 model pairs. [ALFWorld results](../evaluation/results/redact_alfworld.md)

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from functools import partial
 from pathlib import Path
 
 from omegaconf import OmegaConf
@@ -77,6 +78,35 @@ def summarize(episodes, prices):
     }
 
 
+def run_environment(cfg):
+    """Run the selected agent benchmark with its native observations and actions."""
+    environment = cfg.get("environment")
+    if environment == "minigrid":
+        from thinkbooster.redact.minigrid import ENV_ID, paper_prompts, run_episode
+
+        return run_comparison(
+            cfg,
+            ENV_ID,
+            run_episode,
+            "seeds",
+            prompt_templates=paper_prompts(cfg.paper_html) if cfg.paper_html else None,
+        )
+    if environment == "alfworld":
+        from thinkbooster.redact.alfworld import run_episode, validate_game_id
+
+        for game in [*cfg.calibration_games, *cfg.evaluation_games]:
+            validate_game_id(game)
+        return run_comparison(
+            cfg,
+            "ALFWorld-TextWorld",
+            partial(run_episode, data_dir=cfg.data_dir),
+            "games",
+        )
+    raise ValueError(
+        "ReDAct requires an environment preset: redact_minigrid or redact_alfworld"
+    )
+
+
 def run_comparison(
     cfg,
     environment,
@@ -91,6 +121,9 @@ def run_comparison(
     if cfg.task not in {"calibrate", "compare"}:
         raise ValueError("Choose task=calibrate or task=compare")
     settings = OmegaConf.to_container(cfg.strategy, resolve=True)
+    settings.pop(
+        "type", None
+    )  # Hydra selection is not a policy or calibration parameter.
     manual = settings.pop("threshold")
     constrained = cfg.get("constrain_actions", False)
     if constrained and any(cfg[role].backend != "hf" for role in ("small", "large")):

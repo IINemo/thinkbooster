@@ -334,43 +334,6 @@ class StrategyManager:
         """
         strategy_config = strategy_config or {}
 
-        if strategy_type == "redact":
-            from thinkbooster.redact.generation import APIActionGenerator
-            from thinkbooster.strategies.strategy_redact import StrategyReDAct
-
-            endpoint = strategy_config.get("model_base_url")
-            # Caller-supplied endpoints use caller credentials or a local placeholder.
-            key = strategy_config.get("tts_api_key") or ("unused" if endpoint else None)
-            client = self._get_or_create_client(
-                strategy_config.get("provider", "openrouter"),
-                endpoint,
-                key,
-            )
-            expert_endpoint = strategy_config.get("redact_large_base_url")
-            expert_key = strategy_config.get("redact_large_api_key")
-            expert_client = client
-            if expert_endpoint or expert_key:
-                expert_client = self._get_or_create_client(
-                    strategy_config.get("provider", "openrouter"),
-                    expert_endpoint or endpoint,
-                    expert_key or "unused",
-                )
-            temperature = strategy_config.get("temperature", 0)
-            strategy = StrategyReDAct(
-                APIActionGenerator(client, model_name, temperature),
-                APIActionGenerator(
-                    expert_client, strategy_config["redact_large_model"], temperature
-                ),
-                threshold=strategy_config["redact_threshold"],
-                metric=strategy_config.get("scorer_type", "perplexity"),
-                reasoning_tokens=strategy_config.get("redact_reasoning_tokens", 128),
-                action_tokens=strategy_config.get("max_tokens", 48),
-                tools=strategy_config.get("chat_completion_kwargs"),
-            )
-            if cancel_event is not None:
-                strategy.set_cancel_event(cancel_event)
-            return strategy
-
         # Check if API backend is requested
         use_api_backend = bool(
             strategy_config.get("tts_api_key")
@@ -378,7 +341,9 @@ class StrategyManager:
             or strategy_config.get("tool_mode")
         )
 
-        if strategy_type in (
+        if strategy_type == "redact":
+            strategy = self._build_redact(model_name, strategy_config)
+        elif strategy_type in (
             "self_consistency",
             "offline_bon",
             "online_bon",
@@ -390,17 +355,15 @@ class StrategyManager:
                 )
             else:
                 strategy = self._create_vllm_strategy(strategy_type, strategy_config)
-
-            # Attach cancel event if provided
-            if cancel_event is not None:
-                strategy.set_cancel_event(cancel_event)
-
-            return strategy
         else:
             raise ValueError(
                 f"Unknown strategy type: {strategy_type}. "
-                f"Available strategies: self_consistency, offline_bon, online_bon, beam_search"
+                "Available strategies: self_consistency, offline_bon, online_bon, beam_search, redact"
             )
+
+        if cancel_event is not None:
+            strategy.set_cancel_event(cancel_event)
+        return strategy
 
     def _create_vllm_strategy(self, strategy_type: str, config: Dict[str, Any]):
         """Create a vLLM-backed TTS strategy instance."""
@@ -652,6 +615,37 @@ class StrategyManager:
     # ------------------------------------------------------------------
     # Strategy builders (shared between API and future uses)
     # ------------------------------------------------------------------
+
+    def _build_redact(self, model_name, config):
+        from thinkbooster.redact.generation import APIActionGenerator
+        from thinkbooster.strategies.strategy_redact import StrategyReDAct
+
+        provider = config.get("provider", "openrouter")
+        endpoint = config.get("model_base_url")
+        # Caller-supplied endpoints use caller credentials or a local placeholder.
+        key = config.get("tts_api_key") or ("unused" if endpoint else None)
+        client = self._get_or_create_client(provider, endpoint, key)
+        expert_endpoint = config.get("redact_large_base_url")
+        expert_key = config.get("redact_large_api_key")
+        expert_client = client
+        if expert_endpoint or expert_key:
+            expert_client = self._get_or_create_client(
+                provider,
+                expert_endpoint or endpoint,
+                expert_key or "unused",
+            )
+        temperature = config.get("temperature", 0)
+        return StrategyReDAct(
+            APIActionGenerator(client, model_name, temperature),
+            APIActionGenerator(
+                expert_client, config["redact_large_model"], temperature
+            ),
+            threshold=config["redact_threshold"],
+            metric=config.get("scorer_type", "perplexity"),
+            reasoning_tokens=config.get("redact_reasoning_tokens", 128),
+            action_tokens=config.get("max_tokens", 48),
+            tools=config.get("chat_completion_kwargs"),
+        )
 
     @staticmethod
     def _build_self_consistency(step_generator, config, budget):

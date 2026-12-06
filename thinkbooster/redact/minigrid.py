@@ -1,11 +1,33 @@
 """Full-view MiniGrid DoorKey episodes for ReDAct."""
 
 import time
+from pathlib import Path
 
 from minigrid.core.constants import DIR_TO_VEC
 
 ENV_ID = "MiniGrid-DoorKey-8x8-v0"
 COMMANDS = ("left", "right", "forward", "pickup", "toggle", "drop")
+
+
+def paper_prompts(path):
+    from bs4 import BeautifulSoup
+
+    page = BeautifulSoup(Path(path).read_text(), "html.parser")
+    templates = {}
+    for name, figure in (("reasoning", "A5.F7"), ("action", "A5.F8")):
+        element = page.find("figure", id=figure)
+        if element is None:
+            raise ValueError(f"Missing ReDAct prompt figure {figure}")
+        text = "\n".join(
+            line.get_text(" ", strip=True) for line in element.select("span.ltx_p")
+        )
+        placeholders = ["{DESCRIPTION}", "{HISTORY}", "{AVAILABLE_COMMANDS}"]
+        if name == "action":
+            placeholders.append("{THOUGHTS}")
+        if not all(p in text for p in placeholders):
+            raise ValueError(f"Unrecognized format for figure {figure}")
+        templates[name] = text
+    return templates
 
 
 def describe(env):

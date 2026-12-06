@@ -118,7 +118,7 @@ def test_alfworld_hydra_comparison_and_replay(tmp_path, monkeypatch):
         version_base=None,
         config_dir=str(root / "config"),
     ):
-        cfg = compose(config_name="redact_alfworld")
+        cfg = compose(config_name="redact_alfworld", overrides=["strategy=redact"])
     monkeypatch.setenv("ALFWORLD_DATA", str(tmp_path))
     assert cfg.data_dir == str(tmp_path / "json_2.1.1")
 
@@ -141,7 +141,10 @@ def test_alfworld_hydra_comparison_and_replay(tmp_path, monkeypatch):
     cfg.task = "compare"
     cfg.calibration_file = cfg.output
     cfg.output = str(tmp_path / "comparison.json")
-    main.__wrapped__(cfg)
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    from run_tts_eval import main as run_evaluation
+
+    run_evaluation.__wrapped__(cfg)
     report = json.loads(Path(cfg.output).read_text())
     assert report["calibration"]["games"] == list(cfg.calibration_games)
     assert set(report["results"]) == {"redact", "random", "small_only", "large_only"}

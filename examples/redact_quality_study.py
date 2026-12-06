@@ -153,9 +153,7 @@ def main():
     cfg.target_rate = 0.15
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if mini:
-        from redact_minigrid import paper_prompts
-
-        from thinkbooster.redact.minigrid import ENV_ID, run_episode
+        from thinkbooster.redact.minigrid import ENV_ID, paper_prompts, run_episode
 
         if not args.paper_html:
             parser.error("MiniGrid requires --paper-html for figures 7 and 8")

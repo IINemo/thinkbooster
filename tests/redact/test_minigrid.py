@@ -1,37 +1,59 @@
+import json
+from pathlib import Path
+
 import pytest
+from hydra import compose, initialize_config_dir
 
 from thinkbooster.redact.generation import Turn
-from thinkbooster.strategies import StrategyReDAct
 
 pytest.importorskip("minigrid")
 
 
-def test_real_doorkey_episode():
-    from thinkbooster.redact.minigrid import run_episode
+def test_common_runner_solves_real_doorkey_episode(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    from run_tts_eval import main as run_evaluation
 
     # Fixed seed 42: key at (1,1), door at (2,3), goal at (6,6).
-    route = iter(
-        [
-            "left",
-            "left",
-            *(["forward"] * 3),
-            "pickup",
-            "left",
-            "left",
-            "forward",
-            "left",
-            "toggle",
-            *(["forward"] * 5),
-            "right",
-            *(["forward"] * 3),
-        ]
-    )
+    route = [
+        "left",
+        "left",
+        *(["forward"] * 3),
+        "pickup",
+        "left",
+        "left",
+        "forward",
+        "left",
+        "toggle",
+        *(["forward"] * 5),
+        "right",
+        *(["forward"] * 3),
+    ]
 
-    def small(messages, limit, metric=None, tools=None):
-        content = next(route) if metric else "Consider position and facing."
+    def model(messages, limit, metric=None, tools=None):
+        if messages[-1]["content"].startswith("Output exactly one"):
+            # The last assistant turn is the model's reasoning for the current action.
+            taken = sum(m["role"] == "assistant" for m in messages[:-2])
+            content = route[taken]
+        else:
+            content = "Consider position and facing."
         return Turn({"role": "assistant", "content": content}, 10, 1, "stop", [-0.1])
 
-    result = run_episode(StrategyReDAct(small, None, 1), 42, 50)
+    monkeypatch.setattr("thinkbooster.redact.evaluation.generator", lambda cfg: model)
+    output = tmp_path / "episodes.json"
+    with initialize_config_dir(version_base=None, config_dir=str(root / "config")):
+        cfg = compose(
+            config_name="redact_minigrid",
+            overrides=[
+                "strategy=redact",
+                "calibration_seeds=[993]",
+                "evaluation_seeds=[42]",
+                "max_steps=20",
+                f"output={output}",
+            ],
+        )
+    run_evaluation.__wrapped__(cfg)
+    result = json.loads(output.read_text())["results"]["redact"]["episodes"][0]
     assert result["success"]
     assert result["ending"] == "success"
     assert len(result["steps"]) == 20
@@ -40,10 +62,6 @@ def test_real_doorkey_episode():
 
 def test_hydra_calibration_replay_and_manual_threshold(tmp_path, monkeypatch):
     import importlib.util
-    import json
-    from pathlib import Path
-
-    from hydra import compose, initialize_config_dir
 
     root = Path(__file__).resolve().parents[2]
     spec = importlib.util.spec_from_file_location(
@@ -63,6 +81,7 @@ def test_hydra_calibration_replay_and_manual_threshold(tmp_path, monkeypatch):
         cfg = compose(
             config_name="redact_minigrid",
             overrides=[
+                "strategy=redact",
                 "task=calibrate",
                 "max_steps=2",
                 "target=0",
@@ -76,7 +95,10 @@ def test_hydra_calibration_replay_and_manual_threshold(tmp_path, monkeypatch):
     cfg.task = "compare"
     cfg.calibration_file = str(output)
     cfg.output = str(tmp_path / "eval.json")
-    example.main.__wrapped__(cfg)
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    from run_tts_eval import main as run_evaluation
+
+    run_evaluation.__wrapped__(cfg)
     assert (
         json.loads(Path(cfg.output).read_text())["results"]["redact"]["summary"][
             "deferred_steps"

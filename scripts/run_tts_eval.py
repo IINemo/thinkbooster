@@ -2847,6 +2847,11 @@ def main(config):
 
 
 def _run_evaluation(config):
+    if config.strategy.type == "redact":
+        from thinkbooster.redact.evaluation import run_environment
+
+        return run_environment(config)
+
     stderr_file = None  # Initialize for cleanup
 
     import socket

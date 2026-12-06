@@ -2,6 +2,8 @@ defaults:
   - redact_evaluation
   - _self_
 
+environment: alfworld
+
 # Directory containing the official split folders.
 data_dir: ${oc.env:ALFWORLD_DATA,"~/.cache/alfworld"}/json_2.1.1
 calibration_games:
