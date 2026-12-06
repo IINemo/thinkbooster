@@ -106,3 +106,10 @@ def test_paper_templates_use_independent_reasoning_at_deferral():
     assert (
         "small" in calls[1][1] and "large" in calls[3][1] and "small" not in calls[3][1]
     )
+
+
+def test_flops_for_grouped_query_attention():
+    from thinkbooster.redact.generation import attention_matmul_flops
+
+    # Eight Q heads share two KV heads. Both matmuls run for all eight Q heads.
+    assert attention_matmul_flops((1, 8, 3, 4), (1, 2, 5, 4), (1, 2, 5, 6)) == 2400
