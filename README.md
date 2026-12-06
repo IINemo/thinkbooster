@@ -38,6 +38,8 @@ ThinkBooster is an open-source framework for making the reasoning of large langu
 
 ## Quick Start
 
+New to ThinkBooster? The [quick-start notebook](notebooks/thinkbooster_quickstart.ipynb) installs it, starts the server and compares three strategies on a hosted model, with no GPU ([open in Colab](https://colab.research.google.com/github/IINemo/thinkbooster/blob/main/notebooks/thinkbooster_quickstart.ipynb)).
+
 ### Installation
 
 ```bash
