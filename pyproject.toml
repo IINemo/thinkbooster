@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "thinkbooster"
 version = "0.1.0"
-description = "ThinkBooster: a unified framework for test-time compute scaling of LLM reasoning"
+description = "ThinkBooster: a unified framework for accurate and efficient LLM reasoning"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}

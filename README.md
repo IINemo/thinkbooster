@@ -1,6 +1,17 @@
 <div align="center">
   <img src="assets/logo.png" alt="ThinkBooster logo" width="140" />
-  <h1>ThinkBooster: A Unified Framework for Seamless Test-Time Scaling of LLM Reasoning</h1>
+  <h1>ThinkBooster: A Unified Framework for Accurate and Efficient LLM Reasoning</h1>
+  <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/mbzuai-logo-white.png">
+      <img src="assets/partners/mbzuai-logo.png" alt="MBZUAI" height="64">
+    </picture>
+    &nbsp;&nbsp;&nbsp;&nbsp;
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/eth-logo-white.png">
+      <img src="assets/partners/eth-logo.png" alt="ETH Zürich" height="64">
+    </picture>
+  </p>
 </div>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -10,7 +21,7 @@
 
 [Quick Start](#quick-start) | [Key Features](#key-features) | [Strategies](#supported-strategies) | [Visual Debugger](#visual-debugger) | [Documentation](#documentation)
 
-ThinkBooster is an open-source framework for **test-time compute scaling** of large language models. It implements scaling and early-stopping strategies — beam search, best-of-N, self-consistency, DeepConf, MUR, phi-decoding, BELT, and more — scored by process reward models (PRMs), uncertainty estimators, LLM-as-a-critic, and ReProbes. The framework includes an evaluation pipeline for math, science, and coding benchmarks, an OpenAI-compatible endpoint gateway, and an interactive visual debugger for inspecting strategy behavior step by step.
+ThinkBooster is an open-source framework for making the reasoning of large language models **accurate, efficient, reliable, and trustworthy**. It covers both sides of the accuracy–compute trade-off: test-time compute scaling that spends more compute where it pays off (beam search, best-of-N, self-consistency, phi-decoding), and methods that spend less, by allocating compute adaptively or stopping the reasoning once the answer is settled (DeepConf, MUR, adaptive scaling, BELT). Strategies are scored by process reward models (PRMs), uncertainty estimators, LLM-as-a-critic, and ReProbes, so each reasoning step comes with an estimate of how far it can be trusted. The framework includes an evaluation pipeline for math, science, and coding benchmarks, an OpenAI-compatible endpoint gateway, and an interactive visual debugger for inspecting strategy behavior step by step.
 
 ---
 
