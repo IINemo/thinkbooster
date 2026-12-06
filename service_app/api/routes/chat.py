@@ -562,7 +562,12 @@ def _build_response(
     messages = [msg.to_api_message() for msg in request.messages]
     prompt_text = " ".join(assistant_message_text(msg) for msg in messages)
     prompt_tokens = estimate_tokens(prompt_text)
-    completion_tokens = metadata.get("total_tokens", estimate_tokens(trajectory))
+    # Count every generated token (all paths, candidates and steps), not just the returned answer.
+    completion_tokens = (
+        (result.get("token_stats") or {}).get("output_tokens")
+        or metadata.get("total_tokens")
+        or estimate_tokens(trajectory)
+    )
 
     response = ChatCompletionResponse(
         id=f"chatcmpl-{uuid.uuid4().hex[:12]}",
