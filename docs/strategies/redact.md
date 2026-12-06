@@ -72,7 +72,7 @@ python examples/redact_alfworld.py task=calibrate target=1 output=alfworld-calib
 python examples/redact_alfworld.py calibration_file=alfworld-calibration.json output=alfworld-results.json
 ```
 
-The default calibration uses two games from `valid_seen`. All four policies replay the same two `valid_unseen` games with a 50-action budget. The JSON report records each game's split/task/trial ID. Override `calibration_games` and `evaluation_games` to select other disjoint games. Set `data_dir=/path/to/json_2.1.1` if the split directories are outside the default ALFWorld data location. The runner shares model, metric, threshold, token accounting and output options with MiniGrid. Each environment requires its own calibration.
+The default calibration uses two games from `valid_seen`. All four policies replay the same two `valid_unseen` games with a 50-action budget. The JSON report records each game's split/task/trial ID. Override `calibration_games` and `evaluation_games` to select other disjoint games. Set `data_dir=/path/to/json_2.1.1` if the split directories are outside the default ALFWorld data location. The runner shares model, metric, threshold, token accounting and output options with MiniGrid. Each environment requires its own calibration. The measured runs report success, routing decisions, latency and per-model token counts for two Qwen2.5 model pairs. [ALFWorld results](../evaluation/results/redact_alfworld.md)
 
 ## Tests
 
