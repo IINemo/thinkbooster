@@ -32,7 +32,7 @@ The estimators come from LM-Polygraph. `perplexity` is mean negative token log-l
 
 ## OpenAI-compatible service
 
-Send one decision per request to `/v1/redact/chat/completions`. The service uses `model` and `redact_large_model` on the same upstream endpoint. Supply the usual ThinkBooster provider settings. API scoring defaults to `perplexity` and also supports `sequence_prob`. Both normal and tool-enabled streaming responses publish the selected turn. Usage includes both phases and discarded generations.
+Send one decision per request to `/v1/redact/chat/completions`. The service uses `model` and `redact_large_model` on the same upstream endpoint by default. Set `redact_large_base_url` and optionally `redact_large_api_key` for a separate expert deployment. Each custom endpoint receives only its own supplied credential. Supply the usual ThinkBooster provider settings. API scoring defaults to `perplexity` and also supports `sequence_prob`. Both normal and tool-enabled streaming responses publish the selected turn. Usage includes both phases and discarded generations.
 
 ```json
 {
@@ -69,3 +69,5 @@ python -m pytest tests/redact tests/service_app/test_redact.py
 ```
 
 The CPU tests exercise a complete DoorKey episode, isolated model histories, the threshold boundary, score alignment, token accounting, calibration and publication of the selected tool action. To run the live HTTP test, set `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `REDACT_SMALL_MODEL` and `REDACT_LARGE_MODEL`, then run `python -m pytest tests/redact -m integration`.
+
+For a local Qwen checkpoint with its tool template, set `REDACT_HF_TOOL_MODEL` and run `python -m pytest tests/redact/test_redact_backends.py -m integration` to verify exact entropy over a generated function call.

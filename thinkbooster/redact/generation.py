@@ -5,6 +5,7 @@ import math
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 
 from lm_polygraph.estimators import (
     MaximumSequenceProbability,
@@ -22,6 +23,11 @@ ESTIMATORS = {
     "sequence_prob": MaximumSequenceProbability,
     "entropy": MeanTokenEntropy,
 }
+
+
+@lru_cache(maxsize=len(ESTIMATORS))
+def _estimator(metric):
+    return ESTIMATORS[metric]()
 
 
 @dataclass
@@ -43,7 +49,7 @@ class Turn:
                 f"Missing or invalid action evidence for {metric}"
             )
         key = "entropy" if entropy else "greedy_log_likelihoods"
-        return float(ESTIMATORS[metric]()({key: [values]})[0])
+        return float(_estimator(metric)({key: [values]})[0])
 
 
 class APIActionGenerator:
@@ -191,7 +197,11 @@ class HFActionGenerator:
             finish = "tool_calls"
         logprobs, entropies = [], []
         if metric:
-            for token, logits in zip(action_ids, output.logits):
+            if output.logits is None or len(output.logits) != len(generated):
+                raise ActionEvidenceError("Missing logits for generated action tokens")
+            for token, logits in zip(
+                action_ids, output.logits[: len(action_ids)], strict=True
+            ):
                 distribution = logits[0].float().log_softmax(-1)
                 if metric == "entropy":
                     entropies.append(

@@ -138,3 +138,30 @@ def test_content_evidence_cannot_score_tool(test_client):
     assert response.status_code == 422
     assert "content logprobs" in response.text
     assert "call_selected" not in response.text
+
+
+def test_expert_endpoint_uses_independent_credentials(test_client):
+    small_requests, large_requests = [], []
+    small = upstream([msg("small thought"), msg("left")], small_requests)
+    large = upstream([msg("large thought"), msg("right")], large_requests)
+    request = {
+        **body(),
+        "model_base_url": "http://small.test/v1",
+        "tts_api_key": "small-only-key",
+        "redact_large_base_url": "http://large.test/v1",
+    }
+    with (
+        small,
+        large,
+        patch.object(
+            strategy_manager, "_get_or_create_client", side_effect=[small, large]
+        ) as clients,
+    ):
+        response = test_client.post("/v1/redact/chat/completions", json=request)
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "right"
+    assert [call.args for call in clients.call_args_list] == [
+        ("openai", "http://small.test/v1", "small-only-key"),
+        ("openai", "http://large.test/v1", "unused"),
+    ]
+    assert len(small_requests) == len(large_requests) == 2

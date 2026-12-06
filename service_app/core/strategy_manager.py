@@ -346,11 +346,20 @@ class StrategyManager:
                 endpoint,
                 key,
             )
+            expert_endpoint = strategy_config.get("redact_large_base_url")
+            expert_key = strategy_config.get("redact_large_api_key")
+            expert_client = client
+            if expert_endpoint or expert_key:
+                expert_client = self._get_or_create_client(
+                    strategy_config.get("provider", "openrouter"),
+                    expert_endpoint or endpoint,
+                    expert_key or "unused",
+                )
             temperature = strategy_config.get("temperature", 0)
             strategy = StrategyReDAct(
                 APIActionGenerator(client, model_name, temperature),
                 APIActionGenerator(
-                    client, strategy_config["redact_large_model"], temperature
+                    expert_client, strategy_config["redact_large_model"], temperature
                 ),
                 threshold=strategy_config["redact_threshold"],
                 metric=strategy_config.get("scorer_type", "perplexity"),

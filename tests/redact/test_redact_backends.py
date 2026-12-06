@@ -66,3 +66,41 @@ def test_live_model_endpoints():
             )
             assert result["completed"]
             assert result["metadata"]["selected_model"] == role
+
+
+@pytest.mark.integration
+def test_live_local_qwen_tool_evidence():
+    """Set REDACT_HF_TOOL_MODEL to a local Qwen checkpoint with a tool template."""
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    name = os.getenv("REDACT_HF_TOOL_MODEL")
+    if not name:
+        pytest.skip("Set REDACT_HF_TOOL_MODEL to run the local native tool check")
+    tokenizer = AutoTokenizer.from_pretrained(name, local_files_only=True)
+    model = AutoModelForCausalLM.from_pretrained(
+        name, local_files_only=True, torch_dtype="auto"
+    )
+    generator = HFActionGenerator(model.eval(), tokenizer)
+    turn = generator(
+        [{"role": "user", "content": "Move forward. Call the forward tool."}],
+        48,
+        metric="entropy",
+        tools={
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "forward",
+                        "description": "Move one cell forward",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                }
+            ]
+        },
+    )
+    assert turn.message["tool_calls"][0]["function"] == {
+        "name": "forward",
+        "arguments": "{}",
+    }
+    assert turn.finish_reason == "tool_calls" and turn.uncertainty("entropy") >= 0
+    assert len(turn.entropies) == turn.output_tokens - 1

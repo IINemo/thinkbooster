@@ -489,10 +489,19 @@ def _build_strategy_config(request: ChatCompletionRequest) -> Dict[str, Any]:
         "scorer_type": (
             "perplexity"
             if request.tts_strategy == "redact"
-            and "tts_scorer" not in request.model_fields_set
+            and (
+                "tts_scorer" not in request.model_fields_set
+                or request.tts_scorer is None
+            )
             else request.tts_scorer or "entropy"
         ),
         "redact_large_model": request.redact_large_model,
+        "redact_large_base_url": request.redact_large_base_url,
+        "redact_large_api_key": (
+            request.redact_large_api_key.get_secret_value()
+            if request.redact_large_api_key
+            else None
+        ),
         "redact_threshold": request.redact_threshold,
         "redact_reasoning_tokens": request.redact_reasoning_tokens,
         "num_trajectories": request.tts_num_trajectories,
