@@ -1,0 +1,7 @@
+// The demo on Cloudflare: `npx wrangler deploy` from this folder serves index.html at demo.thinkbooster.ai.
+{
+  "name": "thinkbooster-demo",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "." },
+  "routes": [{ "pattern": "demo.thinkbooster.ai", "custom_domain": true }]
+}

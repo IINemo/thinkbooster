@@ -4,9 +4,12 @@ Goal: real examples of BELT (belief-based termination) running in ThinkBooster
 for a NeurIPS tutorial, presented as an interactive page that explains the
 mechanism (four beliefs over time) and reports our own numbers as they are.
 
-Published page: https://claude.ai/artifact/Lti648KWJgRmAdcy1eoGHY (private;
-share from the page's Share menu). Source: `index.html` plus the three JSON
-files in this folder, exported by `scripts/belt_tutorial/export_artifact.py`.
+Published page: https://claude.ai/artifact/UUnte9eJydKNnJAxV2rvXT (private;
+share from the page's Share menu; republished 6 December from the current
+account). Earlier URLs (Lti648…, 32XX4…, G8V55…) belong to
+other Claude accounts. Source: `index.html`, `models.json`, `trajectories.json`,
+`frontiers.json`, `policies_b.json` and the two `k2h/*.svg` figures, exported
+by `scripts/belt_tutorial/export_artifact.py` and `k2h/rebuild_page.py`.
 
 ## Pipeline
 
@@ -566,7 +569,9 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   of each model, how BELT works, and deployment.
 
 - 4 December, short demo (`demo/index.html`, built by `scripts/belt_qwen36/demo_page.py`
-  from `demo/template.html`). It replaces the long page as the thing to show: 30 AIME
+  from `demo/template.html`; the published version with K2 is `k2h/demo_with_k2.html`,
+  https://claude.ai/artifact/C9kt5GMGWLedKGeP8aVmGB, republished 6 December from the
+  current account; the 4 December URL 2pn2Z68… belongs to another account). It replaces the long page as the thing to show: 30 AIME
   questions as strips of recorded Qwen3.6 thinking, one slider that moves every stop, and
   clickable examples. The slider sets how much thinking to save, not the raw threshold:
   the policy's score swings so widely that a slider on it jumps from never to at once.
@@ -600,6 +605,28 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
   BELT 23 of 30 right, fixed limit 18, answer entropy 23, full thinking 22. A button opens the
   full recorded reasoning and the final written answer. The answer text after an early stop was
   not saved, only its short answer.
+- 6 December, simpler demo after colleagues' feedback (too much on screen, looked generated).
+  The example now keeps only the question, the thinking strip with the answer so far at each
+  point, BELT's threshold slider and accuracy (BELT, full thinking, thinking saved). Removed:
+  the other methods' stops and scores under the bar, their descriptions, the Play button, the
+  folded list of all 30 rows and the verdict badge. The other methods stay in the chart only.
+  Plain system font, normal weights, hairlines instead of panels.
+- `demo_page.py --reuse PAGE` rebuilds a page from the data already inside it (the runs are on
+  the cluster). The K2 version: `--reuse reports/belt_tutorial/k2h/demo_with_k2.html`.
+- 6 December, public hosting. thinkbooster.ai (registered at Namecheap by the supervisor) now uses
+  the nameservers of the lab's Cloudflare account (abdullah/indie.ns.cloudflare.com); it was in an
+  unknown Cloudflare account before. Namecheap's email-forwarding MX and SPF records were kept.
+  - https://demo.thinkbooster.ai: the Qwen-only demo (no K2). Deploy: `npx wrangler deploy` in
+    `reports/belt_tutorial/demo/` (`wrangler.jsonc`; `.assetsignore` keeps the template private).
+  - thinkbooster.ai and www: 302 to the GitHub repository, as before (`deploy/thinkbooster-root/`),
+    until the supervisor decides what the main address shows.
+- Supervisor's notes, 6 December: the demo's "Run it" code is highlighted as on GitHub
+  (spans in `demo/template.html`); redeployed to demo.thinkbooster.ai and the artifact. The
+  README title and intro now speak of accurate and efficient reasoning rather than test-time
+  scaling only: branch `docs/readme-efficient-reasoning` off main, kept out of this branch.
+- MBZUAI and ETH Zürich logos above the demo's title (`demo/logos/`, same height with the logo
+  centred; `demo_page.py` inlines them, CSS turns them white in dark mode). On phones the
+  previous/next links now wrap instead of running off the screen.
 
 ## Open items
 

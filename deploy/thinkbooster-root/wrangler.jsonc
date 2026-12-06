@@ -1,0 +1,10 @@
+// `npx wrangler deploy` from this folder. The BELT demo itself is reports/belt_tutorial/demo (demo.thinkbooster.ai).
+{
+  "name": "thinkbooster-root",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "thinkbooster.ai", "custom_domain": true },
+    { "pattern": "www.thinkbooster.ai", "custom_domain": true }
+  ]
+}

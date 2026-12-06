@@ -9,9 +9,13 @@ around it. The page only replays these recorded answers. The chart below it come
         --set "AIME 2025=<eval>/runs/aime2025/natural/seed1=aime.json" --table "MATH-500=math.json"
 
 ``--extra`` adds another model from a prepared file; ``--out`` then writes the page elsewhere.
+``--reuse PAGE`` rebuilds from the data and KaTeX already inside a built page, without the runs:
+
+    python demo_page.py --reuse reports/belt_tutorial/demo/index.html
 """
 
 import argparse
+import base64
 import json
 import math
 import re
@@ -127,16 +131,44 @@ def finding(f):
     return f"On {f['name']}, BELT keeps its accuracy the longest" if best else f"BELT and other ways to stop on {f['name']}"
 
 
+def reuse(page):
+    """The data and the KaTeX script of a page this script built."""
+    text = page.read_text()
+    start = text.index('const D = {"models"') + len("const D = ")
+    data = json.JSONDecoder().raw_decode(text[start:])[0]
+    k0 = text.index("<script>", text.index("</main>")) + len("<script>")
+    return data, text[k0 : text.index("</script>", k0)]
+
+
+def write(out, data, katex):
+    data = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    page = (PAGE / "template.html").read_text()
+    page = page.replace("/*KATEX*/", katex).replace('"DATA"', data.replace("</", "<\\/"))
+    # Logos from demo/logos/ go into the page itself, so it stays one file.
+    for logo in sorted((PAGE / "logos").glob("*.png")):
+        page = page.replace(f"LOGO:{logo.stem}", "data:image/png;base64," + base64.b64encode(logo.read_bytes()).decode())
+    out.write_text(page)
+    return page
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", nargs="+", required=True, help="name=run folder=frontier file")
+    ap.add_argument("--reuse", type=Path, help="a built page whose data to reuse")
+    ap.add_argument("--set", nargs="+", help="name=run folder=frontier file")
     ap.add_argument("--table", nargs="+", default=[], help="name=frontier file, shown in the table only")
-    ap.add_argument("--tokenizer", required=True)
-    ap.add_argument("--katex", type=Path, required=True)
+    ap.add_argument("--tokenizer")
+    ap.add_argument("--katex", type=Path)
     ap.add_argument("--policy", type=Path, default=REPO / "examples" / "belt-policy-qwen36.json")
     ap.add_argument("--extra", nargs="+", type=Path, default=[])
-    ap.add_argument("--out", type=Path, default=PAGE / "index.html")
+    ap.add_argument("--out", type=Path)
     args = ap.parse_args()
+    if args.reuse:
+        data, katex = reuse(args.reuse)
+        page = write(args.out or args.reuse, data, katex)
+        print(f"{args.out or args.reuse}: {[m['name'] for m in data['models']]}, {len(page) // 1024} KB")
+        return
+    if not (args.set and args.tokenizer and args.katex):
+        ap.error("--set, --tokenizer and --katex are needed without --reuse")
 
     tok, policy = Tokenizer.from_file(args.tokenizer), json.loads(args.policy.read_text())
     sets, results = [], []
@@ -155,11 +187,9 @@ def main():
         "between BELT-B and answer entropy is clearly larger than the noise only around 40% saved.",
     }]
     models += [json.loads(p.read_text()) for p in args.extra]
-    data = json.dumps({"models": models}, separators=(",", ":"), ensure_ascii=False)
-    page = (PAGE / "template.html").read_text()
-    page = page.replace("/*KATEX*/", args.katex.read_text()).replace('"DATA"', data.replace("</", "<\\/"))
-    args.out.write_text(page)
-    print(f"{args.out}: {[(m['name'], len(m['sets'])) for m in models]}, {len(page) // 1024} KB")
+    out = args.out or PAGE / "index.html"
+    page = write(out, {"models": models}, args.katex.read_text())
+    print(f"{out}: {[(m['name'], len(m['sets'])) for m in models]}, {len(page) // 1024} KB")
 
 
 if __name__ == "__main__":
