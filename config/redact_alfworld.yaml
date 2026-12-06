@@ -11,3 +11,4 @@ evaluation_games:
   - valid_unseen/pick_and_place_simple-Mug-None-Desk-308/trial_T20190908_125200_737896
   - valid_unseen/look_at_obj_in_light-AlarmClock-None-DeskLamp-308/trial_T20190908_222917_366542
 output: redact-alfworld-results.json
+constrain_actions: false

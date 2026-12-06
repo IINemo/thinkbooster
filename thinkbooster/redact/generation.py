@@ -3,6 +3,7 @@
 import json
 import math
 import uuid
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -39,6 +40,8 @@ class Turn:
     finish_reason: str
     logprobs: list[float] | None = None
     entropies: list[float] | None = None
+
+    flops: int | None = None
 
     def uncertainty(self, metric):
         entropy = metric == "entropy"
@@ -120,14 +123,37 @@ class APIActionGenerator:
         )
 
 
+def command_prefix_filter(tokenizer, commands, prompt_length, max_tokens, eos_ids):
+    """Allow greedy decoding along complete, round-trippable command token paths."""
+    allowed = {}
+    for command in commands:
+        ids = tuple(tokenizer.encode(command, add_special_tokens=False))
+        if (
+            not ids
+            or len(ids) + 1 > max_tokens
+            or set(ids).intersection(eos_ids)
+            or tokenizer.decode(ids, clean_up_tokenization_spaces=False) != command
+        ):
+            raise ValueError(
+                f"Cannot represent the full command within the token budget: {command!r}"
+            )
+        for i, token in enumerate(ids):
+            allowed.setdefault(ids[:i], set()).add(token)
+        allowed.setdefault(ids, set()).update(eos_ids)
+    return lambda batch_id, sequence: list(
+        allowed[tuple(sequence[prompt_length:].tolist())]
+    )
+
+
 class HFActionGenerator:
     """Greedy complete turns with raw pre-sampling logits from a causal LM."""
 
-    def __init__(self, model, tokenizer):
+    def __init__(self, model, tokenizer, *, measure_flops=False):
         self.model = model
         self.tokenizer = tokenizer
+        self.measure_flops = measure_flops
 
-    def __call__(self, messages, max_tokens, metric=None, tools=None):
+    def __call__(self, messages, max_tokens, metric=None, tools=None, *, commands=None):
         import torch
 
         options = tools or {}
@@ -154,7 +180,23 @@ class HFActionGenerator:
             enable_thinking=False,
             return_tensors="pt",
         ).to(self.model.device)
-        with torch.inference_mode():
+        eos = self.model.generation_config.eos_token_id
+        eos_ids = eos if isinstance(eos, list) else [eos]
+        generation_options = {}
+        if commands is not None:
+            if definitions or not commands:
+                raise ValueError(
+                    "Constrained generation requires nonempty text commands"
+                )
+            generation_options["prefix_allowed_tokens_fn"] = command_prefix_filter(
+                self.tokenizer, commands, ids.shape[1], max_tokens, eos_ids
+            )
+        counter = nullcontext()
+        if self.measure_flops:
+            from torch.utils.flop_counter import FlopCounterMode
+
+            counter = FlopCounterMode(display=False)
+        with torch.inference_mode(), counter:
             output = self.model.generate(
                 ids,
                 attention_mask=torch.ones_like(ids),
@@ -163,12 +205,10 @@ class HFActionGenerator:
                 return_dict_in_generate=True,
                 output_logits=bool(metric),
                 pad_token_id=self.tokenizer.eos_token_id,
+                **generation_options,
             )
         generated = output.sequences[0, ids.shape[1] :].tolist()
-        eos = self.model.generation_config.eos_token_id
-        stopped = bool(
-            generated and generated[-1] in (eos if isinstance(eos, list) else [eos])
-        )
+        stopped = bool(generated and generated[-1] in eos_ids)
         action_ids = generated[:-1] if stopped else generated
         text = self.tokenizer.decode(
             action_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False
@@ -213,10 +253,18 @@ class HFActionGenerator:
                 action_ids, output.logits[: len(action_ids)], strict=True
             ):
                 distribution = logits[0].float().log_softmax(-1)
+                logprobs.append(distribution[token].item())
                 if metric == "entropy":
                     entropies.append(
                         torch.special.entr(distribution.exp()).sum().item()
                     )
-                else:
-                    logprobs.append(distribution[token].item())
-        return Turn(message, ids.shape[1], len(generated), finish, logprobs, entropies)
+
+        return Turn(
+            message,
+            ids.shape[1],
+            len(generated),
+            finish,
+            logprobs,
+            entropies,
+            counter.get_total_flops() if self.measure_flops else None,
+        )

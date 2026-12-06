@@ -1,0 +1,165 @@
+"""Run the paired ReDAct ablations on the official ALFWorld games or MiniGrid."""
+
+import argparse
+import hashlib
+import json
+import random
+import time
+from pathlib import Path
+
+from hydra import compose, initialize_config_dir
+
+from thinkbooster.redact.evaluation import generator, run_comparison
+
+
+def select_games(data_dir, split, excluded, limit, seed):
+    """Choose one solvable trial per task/scene ID. Exclude previously inspected IDs."""
+    groups = {}
+    excluded = {game.split("/")[1] for game in excluded}
+    for path in sorted((data_dir / split).glob("*/*/game.tw-pddl")):
+        group = path.parent.parent.name
+        if group not in excluded and json.loads(path.read_text()).get("solvable"):
+            groups.setdefault(group, []).append(str(path.parent.relative_to(data_dir)))
+    rng = random.Random(seed)
+    groups = list(groups.values())
+    rng.shuffle(groups)
+    if not groups:
+        raise ValueError(f"No ALFWorld games in {data_dir / split}")
+    return [rng.choice(group) for group in groups[:limit]]
+
+
+class TimedGreedyModel:
+    """Reuse identical HF generations across policies; charge each use in full."""
+
+    def __init__(self, cfg):
+        self.generate = generator(cfg)
+        self.cache = {}
+        self.seconds = 0.0
+
+    def __call__(self, messages, limit, metric=None, tools=None, **kwargs):
+        # The three estimators use the same greedy tokens. Entropy turns also
+        # record their original token logprobs for the SP and PPL estimators.
+        key = hashlib.sha256(
+            json.dumps(
+                [messages, limit, bool(metric), tools, kwargs], sort_keys=True
+            ).encode()
+        ).digest()
+        if key not in self.cache:
+            start = time.monotonic()
+            turn = self.generate(
+                messages, limit, "entropy" if metric else None, tools, **kwargs
+            )
+            self.cache[key] = turn, time.monotonic() - start
+        turn, seconds = self.cache[key]
+        self.seconds += seconds
+        return turn
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("setting", choices=["free", "constrained", "minigrid"])
+    parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--paper-html", type=Path)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--small-device", default="cuda:0")
+    parser.add_argument("--large-device", default="cuda:0")
+    args = parser.parse_args()
+    mini = args.setting == "minigrid"
+    with initialize_config_dir(
+        version_base=None,
+        config_dir=str(Path(__file__).resolve().parents[1] / "config"),
+    ):
+        cfg = compose(config_name="redact_minigrid" if mini else "redact_alfworld")
+    cfg.small.model = "Qwen/Qwen2.5-7B-Instruct"
+    cfg.small.revision = "a09a35458c702b33eeacc393d103063234e8bc28"
+    cfg.small.device = args.small_device
+    cfg.large.model = "Qwen/Qwen2.5-14B-Instruct"
+    cfg.large.revision = "cf98f3b3bbb457ad9e2bb7baf9a0125b6b88caa8"
+    cfg.large.device = args.large_device
+    cfg.small.measure_flops = cfg.large.measure_flops = True
+    cfg.max_steps = 20
+    cfg.strategy.action_tokens = 16 if mini else 32
+    cfg.target_rate = 0.15
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if mini:
+        from redact_minigrid import paper_prompts
+
+        from thinkbooster.redact.minigrid import ENV_ID, run_episode
+
+        if not args.paper_html:
+            parser.error("MiniGrid requires --paper-html for figures 7 and 8")
+        templates = paper_prompts(args.paper_html)
+        env, key = ENV_ID, "seeds"
+        cfg.calibration_seeds = [993, 994]
+        cfg.evaluation_seeds = [42, 43]
+        settings = [
+            (
+                f"{prompt}-{budget}",
+                budget,
+                templates if prompt == "paper" else None,
+                "perplexity",
+            )
+            for prompt in ("short", "paper")
+            for budget in (24, 128)
+        ]
+    else:
+        from functools import partial
+
+        from thinkbooster.redact.alfworld import run_episode as run_alfworld
+
+        if not args.data_dir:
+            parser.error("ALFWorld requires --data-dir pointing at json_2.1.1")
+        env, key = "ALFWorld-TextWorld", "games"
+        cfg.data_dir = str(args.data_dir)
+        run_episode = partial(run_alfworld, data_dir=args.data_dir)
+        cfg.constrain_actions = args.setting == "constrained"
+        cfg.calibration_games = select_games(
+            args.data_dir, "valid_seen", cfg.calibration_games, 36, 997
+        )
+        cfg.evaluation_games = select_games(
+            args.data_dir, "valid_unseen", cfg.evaluation_games, None, 47
+        )
+        settings = [
+            (metric, 24, None, metric)
+            for metric in ("perplexity", "sequence_prob", "entropy")
+        ]
+    models = {}
+
+    def model_factory(model_cfg):
+        if model_cfg.model not in models:
+            models[model_cfg.model] = TimedGreedyModel(model_cfg)
+        return models[model_cfg.model]
+
+    completed = 0
+
+    def timed_episode(*params):
+        nonlocal completed
+        before = sum(m.seconds for m in models.values())
+        ep = run_episode(*params)
+        ep["wall_seconds"] = ep["seconds"]
+        ep["seconds"] = sum(m.seconds for m in models.values()) - before
+        completed += 1
+        if completed % 10 == 0:
+            print(
+                f"{args.setting} {name}: {completed} episodes, policy={params[0].mode}",
+                flush=True,
+            )
+        return ep
+
+    for name, budget, prompts, metric in settings:
+        cfg.strategy.metric = metric
+        cfg.strategy.reasoning_tokens = budget
+        cfg.output = str(args.output_dir / f"{args.setting}-{name}.json")
+        print("Starting", name, budget, flush=True)
+        run_comparison(
+            cfg,
+            env,
+            timed_episode,
+            key,
+            prompt_templates=prompts,
+            model_factory=model_factory,
+        )
+
+
+if __name__ == "__main__":
+    main()

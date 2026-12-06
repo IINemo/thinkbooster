@@ -23,6 +23,8 @@ class StrategyReDAct(StrategyBase):
         reasoning_tokens=128,
         action_tokens=48,
         tools=None,
+        constrain_actions=False,
+        prompt_templates=None,
     ):
         if metric not in ESTIMATORS:
             raise ValueError(f"Unsupported action metric: {metric}")
@@ -52,6 +54,8 @@ class StrategyReDAct(StrategyBase):
         self.rng = random.Random(seed)
         self.reasoning_tokens, self.action_tokens = reasoning_tokens, action_tokens
         self.tools = tools
+        self.constrain_actions = constrain_actions
+        self.prompt_templates = prompt_templates
 
     def decide(self, context, commands=None, sample_idx=0):
         """Select an action without advancing the environment."""
@@ -60,12 +64,16 @@ class StrategyReDAct(StrategyBase):
             for role in self.generators
         }
 
-        def generate(role, messages, limit, metric=None, tools=None):
+        def generate(role, messages, limit, metric=None, tools=None, **kwargs):
             self._check_cancelled()
-            turn = self.generators[role](messages, limit, metric=metric, tools=tools)
+            turn = self.generators[role](
+                messages, limit, metric=metric, tools=tools, **kwargs
+            )
             usage[role]["calls"] += 1
             usage[role]["input_tokens"] += turn.input_tokens
             usage[role]["output_tokens"] += turn.output_tokens
+            if turn.flops is not None:
+                usage[role]["flops"] = usage[role].get("flops", 0) + turn.flops
             return turn
 
         def proposal(role, metric=None):
@@ -74,9 +82,24 @@ class StrategyReDAct(StrategyBase):
                 prompt += " Available commands: " + ", ".join(commands)
             if self.tools and self.tools.get("tools"):
                 prompt += " Available tools: " + json.dumps(self.tools["tools"])
+            reasoning_messages = [*context, {"role": "user", "content": prompt}]
+            if self.prompt_templates:
+                fields = {
+                    "DESCRIPTION": context[0]["content"],
+                    "HISTORY": "\n".join(
+                        f"{m['role']}: {m['content']}" for m in context[1:]
+                    ),
+                    "AVAILABLE_COMMANDS": "\n".join(commands),
+                }
+                reasoning_messages = [
+                    {
+                        "role": "user",
+                        "content": self.prompt_templates["reasoning"].format(**fields),
+                    }
+                ]
             reasoning = generate(
                 role,
-                [*context, {"role": "user", "content": prompt}],
+                reasoning_messages,
                 self.reasoning_tokens,
             )
             thought = reasoning.message.get("content")
@@ -85,16 +108,23 @@ class StrategyReDAct(StrategyBase):
             instruction = "Output exactly one next action, with no explanation."
             if commands:
                 instruction += " Output exactly one of: " + ", ".join(commands)
+            action_messages = [
+                *context,
+                {"role": "assistant", "content": thought},
+                {"role": "user", "content": instruction},
+            ]
+            if self.prompt_templates:
+                prompt = self.prompt_templates["action"].format(
+                    **fields, THOUGHTS=thought
+                )
+                action_messages = [{"role": "user", "content": prompt}]
             action = generate(
                 role,
-                [
-                    *context,
-                    {"role": "assistant", "content": thought},
-                    {"role": "user", "content": instruction},
-                ],
+                action_messages,
                 self.action_tokens,
                 metric,
                 self.tools,
+                **({"commands": commands} if self.constrain_actions else {}),
             )
             return action
 
@@ -111,9 +141,8 @@ class StrategyReDAct(StrategyBase):
         turn = proposal(role, metric)
         valid = valid_action(turn)
         score = turn.uncertainty(metric) if valid and metric else None
-        deferred = valid and (
-            (self.mode == "redact" and score > self.threshold)
-            or (self.mode == "random" and self.rng.random() < self.random_probability)
+        deferred = (self.mode == "redact" and valid and score > self.threshold) or (
+            self.mode == "random" and self.rng.random() < self.random_probability
         )
         if deferred:
             role = "large"

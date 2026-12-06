@@ -5,12 +5,12 @@ from bisect import bisect_right
 
 
 def calibrate(episodes, target):
-    values = sorted(u for episode in episodes for u in episode)
+    values = sorted(u for episode in episodes for u in episode if u is not None)
     if not values:
         raise ValueError("Calibration requires at least one valid scored action")
     if any(not math.isfinite(u) for u in values):
         raise ValueError("Non-finite calibration score")
-    mean_steps = len(values) / len(episodes)
+    mean_steps = sum(map(len, episodes)) / len(episodes)
     if not 0 <= target <= mean_steps:
         raise ValueError("Target must be between zero and mean episode length")
 

@@ -1,5 +1,6 @@
 """Shared calibration and four-policy evaluation for ReDAct environments."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 from omegaconf import OmegaConf
 
 from thinkbooster.redact.calibration import calibrate
+from thinkbooster.redact.comparison import paired_success
 from thinkbooster.redact.generation import APIActionGenerator, HFActionGenerator
 from thinkbooster.strategies.strategy_redact import StrategyReDAct
 
@@ -19,7 +21,11 @@ def generator(cfg):
         model = AutoModelForCausalLM.from_pretrained(
             cfg.model, revision=cfg.revision, torch_dtype="auto"
         )
-        return HFActionGenerator(model.to(cfg.device).eval(), tokenizer)
+        return HFActionGenerator(
+            model.to(cfg.device).eval(),
+            tokenizer,
+            measure_flops=cfg.get("measure_flops", False),
+        )
     if cfg.backend == "api":
         from openai import OpenAI
 
@@ -40,6 +46,14 @@ def summarize(episodes, prices):
         }
         for role in ("small", "large")
     }
+    for role, counts in usage.items():
+        active = [
+            s["usage_by_model"][role]
+            for s in steps
+            if s["usage_by_model"][role]["calls"]
+        ]
+        if active and all("flops" in row for row in active):
+            counts["flops"] = sum(row["flops"] for row in active)
     cost = 0.0
     for role, counts in usage.items():
         if counts["calls"]:
@@ -63,16 +77,34 @@ def summarize(episodes, prices):
     }
 
 
-def run_comparison(cfg, environment, run_episode, episode_key):
+def run_comparison(
+    cfg,
+    environment,
+    run_episode,
+    episode_key,
+    *,
+    prompt_templates=None,
+    model_factory=None,
+):
     calibration_ids = list(cfg[f"calibration_{episode_key}"])
     evaluation_ids = list(cfg[f"evaluation_{episode_key}"])
     if cfg.task not in {"calibrate", "compare"}:
         raise ValueError("Choose task=calibrate or task=compare")
     settings = OmegaConf.to_container(cfg.strategy, resolve=True)
     manual = settings.pop("threshold")
+    constrained = cfg.get("constrain_actions", False)
+    if constrained and any(cfg[role].backend != "hf" for role in ("small", "large")):
+        raise ValueError("Constrained text actions require local HF generators")
+    rate = cfg.get("target_rate")
+    if rate is not None and not 0 <= rate <= 1:
+        raise ValueError("target_rate must be between 0 and 1")
     signature = {
         "environment": environment,
-        "protocol_version": 1,
+        "protocol_version": 2,
+        "constrain_actions": constrained,
+        "prompt_digest": hashlib.sha256(
+            json.dumps(prompt_templates, sort_keys=True).encode()
+        ).hexdigest(),
         "small": OmegaConf.to_container(cfg.small),
         "max_steps": cfg.max_steps,
         **settings,
@@ -83,7 +115,11 @@ def run_comparison(cfg, environment, run_episode, episode_key):
         raise ValueError("Provide distinct evaluation episodes")
     if cfg.calibration_file:
         cal = json.loads(Path(cfg.calibration_file).read_text())["calibration"]
-        if cal["signature"] != signature or cal["target"] != cfg.target:
+        if (
+            cal["signature"] != signature
+            or cal.get("target_rate") != rate
+            or (rate is None and cal["target"] != cfg.target)
+        ):
             raise ValueError("Incompatible calibration settings")
         calibration_ids = cal[episode_key]
     if (
@@ -94,19 +130,26 @@ def run_comparison(cfg, environment, run_episode, episode_key):
         raise ValueError(
             "Provide distinct, disjoint calibration and evaluation episodes"
         )
-    small = generator(cfg.small)
+    settings.update(constrain_actions=constrained, prompt_templates=prompt_templates)
+    make_model = model_factory or generator
+    small = make_model(cfg.small)
     if not cfg.calibration_file:
         policy = StrategyReDAct(small, None, mode="calibrate", **settings)
         calibration_runs = [
             run_episode(policy, episode_id, cfg.max_steps)
             for episode_id in calibration_ids
         ]
-        scores = [
-            [s["uncertainty"] for s in ep["steps"] if s["uncertainty"] is not None]
-            for ep in calibration_runs
-        ]
+        scores = [[s["uncertainty"] for s in ep["steps"]] for ep in calibration_runs]
         cal = {
-            **calibrate(scores, cfg.target),
+            **calibrate(
+                scores,
+                (
+                    cfg.target
+                    if rate is None
+                    else rate * sum(map(len, scores)) / len(scores)
+                ),
+            ),
+            "target_rate": rate,
             episode_key: calibration_ids,
             "signature": signature,
             "scores": scores,
@@ -119,7 +162,7 @@ def run_comparison(cfg, environment, run_episode, episode_key):
     if cfg.task == "calibrate":
         Path(cfg.output).write_text(json.dumps(report, indent=2) + "\n")
         return
-    large = generator(cfg.large)
+    large = make_model(cfg.large)
     for mode in ("small_only", "large_only", "random", "redact"):
         policy = StrategyReDAct(
             small,
@@ -137,4 +180,10 @@ def run_comparison(cfg, environment, run_episode, episode_key):
         summary = summarize(episodes, cfg.prices)
         report["results"][mode] = {"episodes": episodes, "summary": summary}
         print(mode, json.dumps(summary), flush=True)
+    id_key = "game" if episode_key == "games" else "seed"
+    runs = report["results"]
+    report["paired_success"] = {
+        mode: paired_success(runs["redact"]["episodes"], runs[mode]["episodes"], id_key)
+        for mode in ("small_only", "random", "large_only")
+    }
     Path(cfg.output).write_text(json.dumps(report, indent=2) + "\n")
