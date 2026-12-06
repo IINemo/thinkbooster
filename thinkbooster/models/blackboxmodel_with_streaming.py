@@ -71,7 +71,7 @@ class BlackboxModelWithStreaming(BlackboxModel):
         # Create persistent client with optional custom base_url (e.g., OpenRouter)
         # Configure timeouts for connection, read, write, and pool
         # Read timeout handles both streaming chunks and non-streaming responses
-        from httpx import Timeout
+        from openai import Timeout  # httpx or httpx2, whichever this openai uses
 
         client_kwargs = {
             "api_key": openai_api_key,
@@ -113,7 +113,7 @@ class BlackboxModelWithStreaming(BlackboxModel):
         2. Python's garbage collector will clean up the old client
         3. The old client's connections will eventually timeout on their own
         """
-        from httpx import Timeout
+        from openai import Timeout  # httpx or httpx2, whichever this openai uses
 
         log.info("[CLIENT] Recreating OpenAI client (abandoning old stuck connections)")
 
