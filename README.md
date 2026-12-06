@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/logo.png" alt="ThinkBooster logo" width="140" />
-  <h1>ThinkBooster: A Unified Framework for Seamless Test-Time Scaling of LLM Reasoning</h1>
+  <h1>ThinkBooster: A Unified Framework for Accurate and Efficient LLM Reasoning</h1>
 </div>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -10,7 +10,7 @@
 
 [Quick Start](#quick-start) | [Key Features](#key-features) | [Strategies](#supported-strategies) | [Visual Debugger](#visual-debugger) | [Documentation](#documentation)
 
-ThinkBooster is an open-source framework for **test-time compute scaling** of large language models. It implements scaling and early-stopping strategies — beam search, best-of-N, self-consistency, DeepConf, MUR, phi-decoding, BELT, and more — scored by process reward models (PRMs), uncertainty estimators, LLM-as-a-critic, and ReProbes. The framework includes an evaluation pipeline for math, science, and coding benchmarks, an OpenAI-compatible endpoint gateway, and an interactive visual debugger for inspecting strategy behavior step by step.
+ThinkBooster is an open-source framework for making the reasoning of large language models **more accurate and more efficient**. It covers both sides of the trade-off: test-time compute scaling that spends more compute where it pays off (beam search, best-of-N, self-consistency, phi-decoding), and methods that spend less, by allocating compute adaptively or stopping the reasoning once the answer is settled (DeepConf, MUR, adaptive scaling, BELT). Strategies are scored by process reward models (PRMs), uncertainty estimators, LLM-as-a-critic, and ReProbes. The framework includes an evaluation pipeline for math, science, and coding benchmarks, an OpenAI-compatible endpoint gateway, and an interactive visual debugger for inspecting strategy behavior step by step.
 
 ---
 
