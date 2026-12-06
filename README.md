@@ -3,13 +3,13 @@
   <h1>ThinkBooster: A Unified Framework for Accurate and Efficient LLM Reasoning</h1>
   <p>
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/mbzuai-white.png">
-      <img src="assets/partners/mbzuai.png" alt="MBZUAI" height="64">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/mbzuai-logo-white.png">
+      <img src="assets/partners/mbzuai-logo.png" alt="MBZUAI" height="64">
     </picture>
     &nbsp;&nbsp;&nbsp;&nbsp;
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/eth-white.png">
-      <img src="assets/partners/eth.png" alt="ETH Zürich" height="64">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/eth-logo-white.png">
+      <img src="assets/partners/eth-logo.png" alt="ETH Zürich" height="64">
     </picture>
   </p>
 </div>
