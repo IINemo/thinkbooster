@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BELT early stopping</title>
+<style>
+/* VOICE  a figure from a paper, shown in a tutorial room: few words, no decoration
+   IDEA   one question, its thinking as a strip, the answer the model would give at each point
+   PICTURE the strip, with BELT's stop on it; the threshold slider moves the stop
+   COLOUR white / near-black; grey = wrong answer so far, green = right, orange = BELT
+   TYPE   the system font, normal weights
+   LAYOUT one column; the comparison chart below */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #121316);
+  --ink: light-dark(#1b1c1f, #ececee);
+  --soft: light-dark(#666a72, #a2a6ae);
+  --line: light-dark(#e2e4e8, #2c2f35);
+  --wrong: light-dark(#cdd0d5, #474b53);
+  --right: light-dark(#2f8a4c, #4cb874);
+  --bad: light-dark(#b3392f, #f07a6e);
+  --belt: light-dark(#d9480f, #f0702e);
+  --belth: var(--belt);
+  --cap: light-dark(#1b1c1f, #ececee);
+  --entropy: light-dark(#7b4fa6, #a882d0);
+  --repeat: light-dark(#2b8a7e, #45ad9f);
+  --focus: light-dark(#2459d6, #6d93f2);
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; overflow-x: clip; }
+main { max-width: 980px; margin: 0 auto; padding: 28px max(20px, 3vw) 72px; }
+/* Both logo files have the same height with the logo centred, so they line up. Black logos turn white in dark mode. */
+.logos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin-bottom: 22px; }
+.logos img { display: block; height: 48px; width: auto; }
+:root[data-theme=dark] .logos img { filter: invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .logos img { filter: invert(1); } }
+/* The repository: QR code for the room, link for everyone. The QR keeps a white tile in dark mode so it still scans. */
+.repo { margin-left: auto; display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--soft); font-size: 14px; line-height: 1.35; }
+.repo b { color: var(--ink); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.repo:hover b { text-decoration-thickness: 2px; }
+.qr { width: 72px; height: 72px; display: block; flex: none; }
+@media (max-width: 700px) { .qr { display: none; } .repo { margin-left: 0; width: 100%; } }
+h1 { font-size: clamp(26px, 3vw, 34px); font-weight: 600; line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-size: 24px; font-weight: 600; line-height: 1.2; margin: 64px 0 6px; text-wrap: balance; }
+p { margin: 8px 0 0; max-width: 72ch; }
+a { color: inherit; }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.soft { color: var(--soft); }
+.ok { color: var(--right); } .no { color: var(--bad); }
+
+.models { margin-top: 10px; color: var(--soft); }
+.models button { padding: 6px 2px; margin-left: 10px; color: var(--soft); }
+.models button[aria-pressed=true] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+
+.q { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 16px; }
+.qhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--soft); font-size: 15px; }
+.qhead > span:last-child { white-space: nowrap; }
+.qhead button { color: var(--ink); padding: 8px 6px; min-height: 40px; }
+.qhead button:hover { text-decoration: underline; }
+.ask { margin: 6px 0 0; }
+#bar { display: block; width: 100%; height: 112px; margin-top: 18px; cursor: pointer; touch-action: manipulation; }
+#bar text { font-size: 14px; fill: var(--soft); }
+.said { margin-top: 6px; }
+.said b { font-weight: 600; }
+
+.mind { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 32px; margin-top: 18px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.mind:empty { display: none; }
+.mind h3 { font-size: 13px; font-weight: 600; color: var(--soft); margin: 0 0 4px; }
+.mind > div { border-left: 2px solid var(--line); padding-left: 12px; }
+.mind > div:first-child { border-color: var(--belt); }
+.gone { opacity: .5; }
+.wide { display: block; overflow: auto hidden; }
+math { font-size: 1.05em; }
+.link { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); margin-top: 12px; min-height: 40px; }
+.link:hover { color: var(--ink); }
+
+.knob { margin-top: 16px; padding: 14px 0; border-block: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 40px; align-items: center; }
+.knob label { display: block; font-weight: 600; }
+.knob input { width: 100%; margin: 10px 0 0; height: 28px; accent-color: var(--belt); }
+.ends { display: flex; justify-content: space-between; font-size: 13px; color: var(--soft); }
+.acc { display: flex; gap: 32px; font-variant-numeric: tabular-nums; }
+.acc div { line-height: 1.2; }
+.acc b { display: block; font-size: 26px; font-weight: 600; white-space: nowrap; }
+.acc span { font-size: 14px; color: var(--soft); }
+
+.fig { position: relative; height: 360px; margin-top: 10px; }
+.fig svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fig text { font-size: 13px; fill: var(--soft); }
+.tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--line); font-size: 13px; padding: 6px 10px; white-space: nowrap; display: none; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; font-size: 14px; }
+.key::before { content: ""; display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: 4px; background: var(--c); }
+.key.fat::before { height: 4px; }
+
+pre { border: 1px solid var(--line); padding: 12px 14px; margin: 10px 0 0; overflow-x: auto; font: 13.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace; }
+/* Code colours, as GitHub draws Python and shell. */
+pre .k { color: light-dark(#cf222e, #ff7b72); }
+pre .s { color: light-dark(#0a3069, #a5d6ff); }
+pre .f { color: light-dark(#8250df, #d2a8ff); }
+pre .a { color: light-dark(#953800, #ffa657); }
+pre .n { color: light-dark(#0550ae, #79c0ff); }
+pre .c { color: light-dark(#6e7781, #8b949e); font-style: italic; }
+details { border-top: 1px solid var(--line); padding: 12px 0; }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; min-height: 28px; }
+table { border-collapse: collapse; font-size: 14px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 12px 4px 0; white-space: nowrap; font-weight: 400; }
+th:first-child { text-align: left; } thead th { color: var(--soft); }
+.scroll { overflow-x: auto; }
+
+dialog { width: min(900px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 auto; border: 0; padding: 0; background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog header { position: sticky; top: 0; display: flex; gap: 18px; align-items: center; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 24px; }
+dialog header b { margin-right: auto; font-weight: 600; }
+dialog header button { text-decoration: underline; text-underline-offset: 3px; min-height: 40px; }
+article { padding: 12px 24px 48px; line-height: 1.6; }
+article h4 { margin: 22px 0 10px; padding-top: 10px; border-top: 2px solid var(--line); font-size: 16px; font-weight: 600; scroll-margin-top: 70px; }
+article h4.cut { border-color: var(--belt); }
+@media (max-width: 700px) {
+  .mind, .knob { grid-template-columns: minmax(0, 1fr); }
+  .acc { gap: 22px; } .acc b { font-size: 22px; }
+  .fig { height: 300px; }
+  dialog header { padding: 8px 16px; } dialog header b { display: none; } article { padding: 10px 16px 48px; }
+}
+</style>
+</head>
+<body>
+<main>
+<div class="logos"><img src="LOGO:eth" alt="ETH Zürich" height="48"><img src="LOGO:mbzuai" alt="MBZUAI" height="48">
+  <a class="repo" href="https://github.com/IINemo/thinkbooster"><svg class="qr" viewBox="0 0 33 33" role="img" aria-label="QR code for github.com/IINemo/thinkbooster"><rect width="33" height="33" fill="#fff"/><path stroke="#000" transform="translate(2,2.5)" d="M0,0h1M1,0h1M2,0h1M3,0h1M4,0h1M5,0h1M6,0h1M8,0h1M11,0h1M12,0h1M13,0h1M14,0h1M17,0h1M18,0h1M22,0h1M23,0h1M24,0h1M25,0h1M26,0h1M27,0h1M28,0h1M0,1h1M6,1h1M8,1h1M10,1h1M11,1h1M12,1h1M13,1h1M19,1h1M20,1h1M22,1h1M28,1h1M0,2h1M2,2h1M3,2h1M4,2h1M6,2h1M8,2h1M9,2h1M11,2h1M13,2h1M14,2h1M15,2h1M20,2h1M22,2h1M24,2h1M25,2h1M26,2h1M28,2h1M0,3h1M2,3h1M3,3h1M4,3h1M6,3h1M9,3h1M10,3h1M11,3h1M13,3h1M17,3h1M19,3h1M20,3h1M22,3h1M24,3h1M25,3h1M26,3h1M28,3h1M0,4h1M2,4h1M3,4h1M4,4h1M6,4h1M8,4h1M9,4h1M11,4h1M12,4h1M16,4h1M18,4h1M22,4h1M24,4h1M25,4h1M26,4h1M28,4h1M0,5h1M6,5h1M9,5h1M11,5h1M12,5h1M13,5h1M17,5h1M20,5h1M22,5h1M28,5h1M0,6h1M1,6h1M2,6h1M3,6h1M4,6h1M5,6h1M6,6h1M8,6h1M10,6h1M12,6h1M14,6h1M16,6h1M18,6h1M20,6h1M22,6h1M23,6h1M24,6h1M25,6h1M26,6h1M27,6h1M28,6h1M10,7h1M11,7h1M12,7h1M13,7h1M14,7h1M15,7h1M19,7h1M20,7h1M0,8h1M3,8h1M4,8h1M5,8h1M6,8h1M7,8h1M8,8h1M10,8h1M12,8h1M13,8h1M15,8h1M17,8h1M21,8h1M24,8h1M26,8h1M27,8h1M28,8h1M0,9h1M1,9h1M3,9h1M5,9h1M7,9h1M11,9h1M12,9h1M13,9h1M14,9h1M15,9h1M17,9h1M18,9h1M21,9h1M23,9h1M24,9h1M26,9h1M27,9h1M0,10h1M2,10h1M3,10h1M4,10h1M5,10h1M6,10h1M8,10h1M9,10h1M10,10h1M13,10h1M15,10h1M16,10h1M23,10h1M24,10h1M26,10h1M0,11h1M3,11h1M4,11h1M10,11h1M13,11h1M15,11h1M17,11h1M21,11h1M22,11h1M23,11h1M25,11h1M28,11h1M0,12h1M6,12h1M8,12h1M9,12h1M11,12h1M12,12h1M13,12h1M16,12h1M18,12h1M20,12h1M22,12h1M23,12h1M28,12h1M0,13h1M9,13h1M11,13h1M13,13h1M14,13h1M15,13h1M16,13h1M17,13h1M18,13h1M19,13h1M22,13h1M23,13h1M24,13h1M25,13h1M26,13h1M27,13h1M28,13h1M0,14h1M2,14h1M3,14h1M4,14h1M5,14h1M6,14h1M9,14h1M10,14h1M13,14h1M15,14h1M17,14h1M19,14h1M20,14h1M21,14h1M22,14h1M24,14h1M26,14h1M28,14h1M0,15h1M2,15h1M3,15h1M4,15h1M9,15h1M11,15h1M15,15h1M19,15h1M23,15h1M24,15h1M26,15h1M28,15h1M0,16h1M6,16h1M7,16h1M8,16h1M9,16h1M12,16h1M14,16h1M19,16h1M20,16h1M21,16h1M25,16h1M0,17h1M1,17h1M2,17h1M4,17h1M5,17h1M11,17h1M12,17h1M13,17h1M14,17h1M15,17h1M17,17h1M19,17h1M24,17h1M26,17h1M27,17h1M0,18h1M1,18h1M4,18h1M6,18h1M7,18h1M8,18h1M9,18h1M10,18h1M11,18h1M15,18h1M16,18h1M17,18h1M19,18h1M24,18h1M25,18h1M28,18h1M0,19h1M1,19h1M2,19h1M3,19h1M8,19h1M9,19h1M12,19h1M14,19h1M15,19h1M18,19h1M19,19h1M22,19h1M25,19h1M26,19h1M0,20h1M1,20h1M3,20h1M4,20h1M6,20h1M7,20h1M8,20h1M10,20h1M11,20h1M12,20h1M13,20h1M14,20h1M15,20h1M16,20h1M17,20h1M20,20h1M21,20h1M22,20h1M23,20h1M24,20h1M25,20h1M26,20h1M27,20h1M8,21h1M9,21h1M11,21h1M12,21h1M14,21h1M15,21h1M17,21h1M18,21h1M20,21h1M24,21h1M25,21h1M0,22h1M1,22h1M2,22h1M3,22h1M4,22h1M5,22h1M6,22h1M8,22h1M10,22h1M11,22h1M14,22h1M15,22h1M16,22h1M17,22h1M18,22h1M19,22h1M20,22h1M22,22h1M24,22h1M25,22h1M0,23h1M6,23h1M8,23h1M9,23h1M11,23h1M14,23h1M15,23h1M16,23h1M17,23h1M18,23h1M19,23h1M20,23h1M24,23h1M0,24h1M2,24h1M3,24h1M4,24h1M6,24h1M8,24h1M9,24h1M12,24h1M13,24h1M14,24h1M16,24h1M19,24h1M20,24h1M21,24h1M22,24h1M23,24h1M24,24h1M25,24h1M28,24h1M0,25h1M2,25h1M3,25h1M4,25h1M6,25h1M8,25h1M11,25h1M13,25h1M15,25h1M16,25h1M17,25h1M18,25h1M21,25h1M28,25h1M0,26h1M2,26h1M3,26h1M4,26h1M6,26h1M9,26h1M10,26h1M11,26h1M12,26h1M13,26h1M15,26h1M16,26h1M18,26h1M20,26h1M21,26h1M23,26h1M24,26h1M26,26h1M27,26h1M28,26h1M0,27h1M6,27h1M10,27h1M11,27h1M13,27h1M14,27h1M15,27h1M22,27h1M23,27h1M25,27h1M26,27h1M28,27h1M0,28h1M1,28h1M2,28h1M3,28h1M4,28h1M5,28h1M6,28h1M8,28h1M11,28h1M14,28h1M19,28h1M20,28h1M22,28h1M24,28h1"/></svg><span>Code on GitHub<br><b>github.com/IINemo/thinkbooster</b></span></a></div>
+<h1>BELT: stop thinking when more thinking won’t help</h1>
+<p class="soft"><span id="llm"></span> thinks about <span id="what"></span>. At each point we also asked for its answer so far: grey if wrong, green if right. BELT reads the model’s hidden states and stops once more thinking is unlikely to help: the answer has settled, or the model is unlikely to reach the right one.</p>
+<div class="models" id="models"></div>
+
+<section class="q">
+  <div class="qhead"><span id="name"></span><span><button id="prev">← previous</button> <button id="next">next →</button></span></div>
+  <div class="ask" id="ask"></div>
+  <svg id="bar" tabindex="0" role="slider" aria-label="Where the thinking stops"></svg>
+  <p class="said" id="said" aria-live="polite"></p>
+  <div class="knob">
+    <div>
+      <label for="save">BELT threshold, same for all <span id="count"></span> questions</label>
+      <input id="save" type="range" min="0" max="70" step="1" list="own"><datalist id="own"></datalist>
+      <div class="ends"><span>stops later</span><span>stops earlier</span></div>
+    </div>
+    <div class="acc" id="acc" aria-live="polite"></div>
+  </div>
+  <div class="mind" id="mind"></div>
+  <button class="link" id="read">Read the full reasoning</button>
+</section>
+
+
+<dialog id="log" aria-labelledby="logname">
+  <header><b id="logname"></b><button data-go="cut">Where BELT stops</button><button data-go="end">Final answer</button><button data-go="">Close</button></header>
+  <article id="text"></article>
+</dialog>
+
+<h2 id="finding"></h2>
+<p class="soft"><span id="about"></span> Accuracy lost (points) as more thinking is skipped; higher is better.</p>
+<div class="keys" id="keys"></div>
+<div class="fig" id="fig"><svg id="lines" role="img" aria-label="Accuracy change against thinking saved"></svg><div class="tip" id="tip"></div></div>
+
+<h2>Run it</h2>
+<p>An OpenAI-compatible server with vLLM and BELT, on two 48 GB GPUs.</p>
+<pre><code><span class="f">git</span> clone <span class="a">-b</span> exp/belt-tutorial-demo https://github.com/IINemo/thinkbooster
+<span class="f">cd</span> thinkbooster
+<span class="f">pip</span> install <span class="a">-r</span> scripts/belt_qwen36/requirements.txt
+<span class="f">pip</span> install <span class="a">--no-deps</span> <span class="s">"lm-polygraph==0.7.0"</span>
+<span class="f">bash</span> scripts/belt_qwen36/serve.sh</code></pre>
+<pre><code><span class="k">from</span> openai <span class="k">import</span> OpenAI
+
+client = <span class="f">OpenAI</span>(<span class="a">base_url</span>=<span class="s">"http://localhost:8001/v1"</span>, <span class="a">api_key</span>=<span class="s">"unused"</span>)
+r = client.chat.completions.<span class="f">create</span>(
+    <span class="a">model</span>=<span class="s">"Qwen/Qwen3.6-35B-A3B-FP8"</span>,
+    <span class="a">messages</span>=[{<span class="s">"role"</span>: <span class="s">"user"</span>, <span class="s">"content"</span>: <span class="s">"Find the remainder when 2^100 is divided by 7."</span>}],
+    <span class="a">extra_body</span>={<span class="s">"tts_strategy"</span>: <span class="s">"belt"</span>},
+)
+<span class="f">print</span>(r.choices[<span class="n">0</span>].message.content)
+<span class="f">print</span>(r.choices[<span class="n">0</span>].tts_metadata[<span class="s">"belt"</span>])  <span class="c"># thinking_tokens, stopped_early</span></code></pre>
+
+<h2>Details</h2>
+<details><summary>How BELT decides</summary><p>A small probe reads the model’s hidden states every few paragraphs of thinking. It estimates whether the current answer is right, whether the final one would be, and whether the answer would still change. A policy turns these estimates into stop or continue. The language model itself is not changed.</p></details>
+<details><summary>How the numbers were measured</summary><p>The page replays one recorded run; nothing is generated in your browser. The slider starts at the policy’s own threshold. In the chart, every method is tuned on half of the problems and scored on the other half, averaged over random splits. <span id="note"></span></p></details>
+<details><summary>All results</summary><p id="others"></p><div class="scroll" id="table"></div></details>
+</main>
+<script>/*KATEX*/</script>
+<script>
+{
+const D = "DATA";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const num = n => Math.round(n).toLocaleString("en-US");
+const css = v => `var(--${v})`;
+
+// MathML needs no stylesheet or fonts. A formula cut in half stays as text.
+const tex = (s, display) => {
+  try { return katex.renderToString(s, {output: "mathml", displayMode: display}); } catch { return esc(s); }
+};
+// MathML does not wrap: cut a long formula before its relations and after its commas, outside brackets.
+const RELATION = /^(=|<|>|\\(to|rightarrow|implies|iff|equiv|leq?|geq?|approx|Rightarrow|Leftrightarrow|times|cdot|in))$/;
+const long = s => {
+  if (s.length < 24 || /\\(left|begin)\b/.test(s)) return tex(s);
+  let depth = 0;
+  const parts = [""];
+  for (const t of s.match(/\\[a-zA-Z]+|\\[^]|[^]/g)) {
+    if (depth === 0 && (RELATION.test(t) || t === "+") && parts.at(-1).trim()) parts.push("{}");
+    parts[parts.length - 1] += t;
+    if ("{([".includes(t)) depth++;
+    if ("})]".includes(t)) depth--;
+    if (depth === 0 && t === ",") parts.push("");
+  }
+  try { return parts.filter(x => x.trim()).map(x => katex.renderToString(x, {output: "mathml"})).join("​"); } catch { return tex(s); }
+};
+const rich = s => s.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\[[^]+?\\\]|\\\([^]+?\\\))/).map((part, i) => {
+  if (i % 2 === 0) return esc(part).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  const two = part.startsWith("$$") || part.startsWith("\\");
+  const display = part.startsWith("$$") || part.startsWith("\\["), src = two ? part.slice(2, -2) : part.slice(1, -1);
+  return display ? `<span class="wide">${tex(src, true)}</span>` : long(src);
+}).join("");
+// What still does not fit (a fraction, a matrix) shrinks a little; on a phone the rest scrolls.
+function fit(box) {
+  for (const m of box.querySelectorAll("math")) {
+    const room = (m.closest("div,article") ?? box).clientWidth, wide = m.getBoundingClientRect().width;
+    if (wide <= room) continue;
+    const span = document.createElement("span");
+    m.replaceWith(span);
+    span.append(m);
+    span.style.cssText = `font-size:${Math.max(.8, room / wide * .97)}em;display:inline-block;max-width:100%;overflow:auto hidden;vertical-align:bottom`;
+  }
+}
+
+const state = {model: 0, q: 0, save: 0, look: null};
+const M = () => D.models[state.model], S = () => M().sets[0];
+let Q, TOTAL, FULL, LEVELS, start, startSaved;
+
+// BELT stops at the first point whose score reaches the threshold; -1 = it thinks to the end.
+const cutAt = th => Q.map(q => q.stops.findIndex(s => s.belt != null && s.belt >= th));
+const spent = cuts => Q.reduce((sum, q, i) => sum + (cuts[i] < 0 ? q.T : q.stops[cuts[i]].t), 0);
+const level = cuts => ({cuts, saved: 100 * (1 - spent(cuts) / TOTAL)});
+function load() {
+  Q = S().questions;
+  TOTAL = Q.reduce((s, q) => s + q.T, 0);
+  FULL = Q.reduce((s, q) => s + q.ok, 0);
+  const values = [...new Set(Q.flatMap(q => q.stops.map(s => s.belt).filter(v => v != null)))].sort((a, b) => b - a);
+  LEVELS = [Infinity, ...values].map(v => level(cutAt(v)));
+  start = cutAt(0);
+  startSaved = level(start).saved;
+  // Open on a question with several wrong answers before BELT stops on the right one.
+  const telling = Q.findIndex((q, i) => start[i] >= 5 && q.stops[start[i]].ok && q.stops.slice(0, 5).every(s => !s.ok));
+  Object.assign(state, {save: Math.round(startSaved), q: Math.max(0, telling), look: null});
+  $("own").innerHTML = `<option value="${Math.round(startSaved)}">`;
+  $("llm").textContent = M().name;
+  $("what").textContent = S().what;
+  $("about").textContent = S().about;
+  $("count").textContent = Q.length;
+  $("note").textContent = M().note;
+  $("finding").textContent = S().finding;
+  $("models").innerHTML = D.models.length < 2 ? "" : "Model:" + D.models.map((m, i) => `<button data-i="${i}" aria-pressed="${i === state.model}">${esc(m.name)}</button>`).join("");
+}
+const belt = () => state.save === Math.round(startSaved) ? {cuts: start, saved: startSaved}
+  : LEVELS.reduce((a, b) => Math.abs(b.saved - state.save) < Math.abs(a.saved - state.save) ? b : a);
+const cuts = () => belt().cuts;
+
+// Stretches of one colour: [from, to, right]. The colour changes halfway between two points.
+function stretches(q) {
+  const t = [0, ...q.stops.map(s => s.t), q.T], edges = [0, ...t.slice(1).map((v, k) => (v + t[k]) / 2), q.T];
+  const ok = [0, ...q.stops.map(s => s.ok), q.ok];
+  for (let k = ok.length - 1; k > 0; k--) if (ok[k] === ok[k - 1]) { ok.splice(k, 1); edges.splice(k, 1); }
+  return ok.map((v, k) => [edges[k], edges[k + 1], v]);
+}
+const bar = $("bar");
+function drawBar() {
+  const W = bar.clientWidth, q = Q[state.q], cut = cuts()[state.q], look = state.look, y = 26, h = 34;
+  if (!W) return;
+  const x = t => W * t / q.T, stop = cut < 0 ? q.T : q.stops[cut].t;
+  bar.setAttribute("viewBox", `0 0 ${W} 112`);
+  let out = stretches(q).map(([a, b, ok]) => {
+    const part = (from, to, faint) => to > from ? `<rect x="${x(from)}" width="${x(to) - x(from) + .3}" y="${y}" height="${h}" style="fill:${css(ok ? "right" : "wrong")}"${faint ? ` opacity=".22"` : ""}/>` : "";
+    return part(a, Math.min(b, stop)) + part(Math.max(a, stop), b, 1);
+  }).join("");
+  out += q.stops.map(s => `<rect x="${x(s.t) - .5}" y="${y + h - 6}" width="1" height="6" style="fill:var(--bg)"/>`).join("");
+  const mark = (t, color, label) => {
+    const px = Math.min(W - 1.5, Math.max(1.5, x(t))), end = px > W - 160;
+    return `<rect x="${px - 1.5}" y="${y - 6}" width="3" height="${h + 12}" style="fill:${color}"/>`
+      + (label ? `<text x="${px + (end ? -6 : 6)}" y="${y - 9}" text-anchor="${end ? "end" : "start"}" style="fill:${color}">${label}</text>` : "");
+  };
+  if (cut >= 0) out += mark(stop, css("belt"), look != null && Math.abs(x(q.stops[look].t) - x(stop)) < 150 ? "" : "BELT stops");
+  if (look != null) out += mark(q.stops[look].t, css("ink"), "your pick");
+  // The answer at each point, as many as fit: the chosen points first, then from the left.
+  const used = [], order = [cut, look, ...q.stops.keys()].filter((k, i, all) => k != null && k >= 0 && all.indexOf(k) === i);
+  for (const k of order) {
+    const s = q.stops[k], a = s.a ?? "–", half = a.length * 4 + 5, mid = Math.min(W - half, Math.max(half, x(s.t)));
+    if (used.some(([m, w]) => Math.abs(m - mid) < w + half)) continue;
+    used.push([mid, half]);
+    out += `<text x="${mid}" y="${y + h + 20}" text-anchor="middle" style="fill:${css(s.ok ? "right" : "bad")}">${esc(a)}</text>`;
+  }
+  out += `<text x="0" y="108">0</text>${W < 520 ? "" : `<text x="${W / 2}" y="108" text-anchor="middle">answer so far at each point (click one)</text>`}<text x="${W}" y="108" text-anchor="end">${num(q.T)} tokens</text>`;
+  bar.innerHTML = out;
+  const now = q.stops[look ?? cut];
+  bar.setAttribute("aria-valuetext", now ? `${num(now.t)} tokens, answer ${now.a ?? "none"}, ${now.ok ? "right" : "wrong"}` : "thinks to the end");
+}
+const verdict = x => `<b class="${x.ok ? "ok" : "no"}">${esc(x.a ?? "no answer")} (${x.ok ? "right" : "wrong"})</b>`;
+function drawOne() {
+  const q = Q[state.q], cut = cuts()[state.q], k = state.look ?? cut, s = q.stops[k];
+  $("name").textContent = `Question ${state.q + 1} of ${Q.length}${q.n ? `, ${q.n}` : ""}${q.gold != null ? `. Correct answer: ${q.gold}` : ""}`;
+  $("ask").innerHTML = rich(q.q);
+  const full = `With full thinking (${num(q.T)} tokens): ${verdict(q)}.`;
+  $("said").innerHTML = s
+    ? `${state.look == null ? "BELT stops" : "Stopping here"} after ${num(s.t)} tokens, ${Math.round(100 * (1 - s.t / q.T))}% less thinking: ${verdict(s)}. ${full}`
+    : `BELT does not stop early on this question. ${full}`;
+  $("mind").innerHTML = s && s.pre
+    ? `<div><h3>Thinking before the stop</h3>… ${rich(s.pre)}</div><div class="gone"><h3>Skipped (${num(q.T - s.t)} more tokens)</h3>${rich(s.post)} …</div>` : "";
+  $("read").hidden = !q.log;
+  drawBar();
+  fit($("ask"));
+  fit($("mind"));
+}
+function drawAcc() {
+  const p = belt(), right = Q.reduce((n, q, i) => n + (q.stops[p.cuts[i]] ?? q).ok, 0);
+  const cell = (big, small) => `<div><b>${big}</b><span>${small}</span></div>`;
+  const pct = n => `${Math.round(100 * n / Q.length)}%`;
+  $("acc").innerHTML = cell(pct(right), `accuracy with BELT, ${right}/${Q.length}`)
+    + cell(pct(FULL), `full thinking, ${FULL}/${Q.length}`)
+    + cell(Math.round(p.saved) + "%", "less thinking");
+  $("save").value = state.save;
+}
+const draw = () => { drawAcc(); drawOne(); };
+const pick = i => { state.q = (i + Q.length) % Q.length; state.look = null; drawOne(); };
+$("prev").onclick = () => pick(state.q - 1);
+$("next").onclick = () => pick(state.q + 1);
+const stopAt = k => { state.look = k === cuts()[state.q] ? null : k; drawOne(); };
+bar.onclick = e => {
+  const q = Q[state.q], box = bar.getBoundingClientRect(), t = (e.clientX - box.left) / box.width * q.T;
+  if (q.stops.length) stopAt(q.stops.reduce((a, s, k) => Math.abs(s.t - t) < Math.abs(q.stops[a].t - t) ? k : a, 0));
+};
+bar.onkeydown = e => {
+  const d = {ArrowRight: 1, ArrowLeft: -1}[e.key], n = Q[state.q].stops.length, cut = cuts()[state.q];
+  if (d && n) { e.preventDefault(); stopAt(Math.min(n - 1, Math.max(0, (state.look ?? (cut < 0 ? n : cut)) + d))); }
+};
+$("save").oninput = e => { state.save = +e.target.value; state.look = null; draw(); };
+
+// Everything the model wrote, with the stop marked.
+$("read").onclick = () => {
+  const q = Q[state.q], s = q.stops[state.look ?? cuts()[state.q]], tick = x => `${esc(x.a ?? "none")} (${x.ok ? "right" : "wrong"})`;
+  $("logname").textContent = q.n;
+  $("text").innerHTML = `<section>${rich(q.log.slice(0, s ? s.c : undefined).trim())}</section>`
+    + (s ? `<h4 class="cut">${state.look == null ? "BELT stops here" : "Stopped here"}. Answer: ${tick(s)}</h4><section class="gone">${rich(q.log.slice(s.c).trim())}</section>` : "")
+    + `<h4 class="end">Final answer after full thinking: ${tick(q)}</h4><section>${rich(q.answer)}</section>`;
+  $("log").querySelector("[data-go=cut]").hidden = !s;
+  $("log").showModal();
+  $("log").scrollTop = 0;
+  fit($("text"));
+};
+$("log").onclick = e => {
+  const go = e.target.closest("button")?.dataset.go;
+  if (e.target === $("log") || go === "") $("log").close();
+  else if (go) $("text").querySelector("." + go).scrollIntoView();
+};
+
+// Comparison chart: the other methods appear only here.
+const LINE = {belt: "BELT-B", belth: "BELT-H", entropy: "", repeat: "Answer repeats", cap: "Fixed token limit"};
+const upTo = 60;
+const lineNames = (m = M()) => ({...LINE, entropy: m.ent});
+let geo;
+function drawLines() {
+  $("keys").innerHTML = Object.entries(lineNames()).map(([k, v]) => `<span class="key${k.startsWith("belt") ? " fat" : ""}" style="--c:${k === "belth" ? "repeating-linear-gradient(90deg, var(--belt) 0 4px, transparent 4px 7px)" : css(k)}">${esc(v)}</span>`).join("");
+  const s = $("lines"), W = s.clientWidth, Hh = s.clientHeight, f = S().chart, m = {l: 44, r: 12, t: 12, b: 40};
+  if (!W) return;
+  const pts = k => [[0, 0], ...f.lines[k].filter(p => p[0] <= upTo + 1)];
+  const all = Object.keys(LINE).flatMap(k => pts(k).map(p => p[1]));
+  const low = Math.min(...all), step = [1, 2, 5, 10, 20].find(v => -low / v <= 5), bottom = Math.floor(low / step) * step, top = Math.max(0.5, ...all);
+  const x = v => m.l + (W - m.l - m.r) * v / (upTo + 1), y = v => m.t + (Hh - m.t - m.b) * (top - v) / (top - bottom);
+  geo = {x, pts};
+  let out = "";
+  for (let v = bottom; v <= 0; v += step) out += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:${css(v ? "line" : "soft")}"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${v ? "−" + -v : "0"}</text>`;
+  for (let v = 0; v <= upTo; v += 10) out += `<text x="${x(v)}" y="${Hh - m.b + 18}" text-anchor="middle">${v}%</text>`;
+  out += `<text x="${W - m.r}" y="${Hh - 4}" text-anchor="end">thinking saved</text><text x="${m.l + 8}" y="${y(bottom) - 8}">points of accuracy, from ${f.acc}%</text>`;
+  for (const k of Object.keys(LINE).reverse()) out += `<polyline fill="none" stroke-linejoin="round" style="stroke:${css(k)};stroke-width:${k.startsWith("belt") ? 3 : 1.5};stroke-dasharray:${k === "belth" ? "2 6" : "none"};stroke-linecap:${k === "belth" ? "round" : "butt"}" points="${pts(k).map(p => x(p[0]) + "," + y(p[1])).join(" ")}"/>`;
+  s.innerHTML = out + `<line id="hair" y1="${m.t}" y2="${Hh - m.b}" style="stroke:var(--soft);display:none"/>`;
+}
+$("fig").onpointerdown = $("fig").onpointermove = e => {
+  if (!geo) return;
+  const box = $("fig").getBoundingClientRect(), {x, pts} = geo, px = e.clientX - box.left;
+  const at = pts("belt").slice(1).reduce((a, b) => Math.abs(x(b[0]) - px) < Math.abs(x(a[0]) - px) ? b : a)[0];
+  const value = k => pts(k).reduce((a, b) => Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a)[1];
+  const tip = $("tip"), hair = $("hair");
+  hair.style.display = tip.style.display = "block";
+  hair.setAttribute("x1", x(at)); hair.setAttribute("x2", x(at));
+  tip.innerHTML = `${Math.round(at)}% saved<br>` + Object.entries(lineNames()).map(([k, v]) => `${esc(v)}: ${value(k) > 0 ? "+" : value(k) < 0 ? "−" : ""}${Math.abs(value(k)).toFixed(1)}`).join("<br>");
+  tip.style.left = (x(at) > tip.offsetWidth + 60 ? x(at) - tip.offsetWidth - 10 : x(at) + 10) + "px"; tip.style.bottom = "64px";
+};
+$("fig").onpointerleave = e => { if (e.pointerType === "touch") return; $("hair").style.display = $("tip").style.display = "none"; };
+$("table").innerHTML = D.models.flatMap(m => m.all.map(f => ({...f, m}))).map(f => {
+  const at = [20, 30, 40, 50, 60], value = (k, v) => f.lines[k].reduce((a, b) => Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a)[1];
+  return `<table><thead><tr><th>${esc(f.m.name)}, ${esc(f.name)}, ${f.acc}%</th>${at.map(v => `<th>${v}% saved</th>`).join("")}</tr></thead><tbody>${Object.entries(lineNames(f.m)).map(([k, n]) => `<tr><th>${esc(n)}</th>${at.map(v => `<td>${value(k, v).toFixed(1).replace(/^-0\.0$/, "0.0").replace("-", "−")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}).join("");
+$("others").textContent = D.models.map(m => m.others).join(" ");
+
+$("models").onclick = e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.model = +b.dataset.i;
+  load(); draw(); drawLines();
+  $("models").querySelector(`[data-i="${state.model}"]`).focus();
+};
+load();
+draw();
+const barRO = new ResizeObserver(drawBar);
+barRO.observe(bar);
+const lineRO = new ResizeObserver(drawLines);
+lineRO.observe($("fig"));
+}
+</script>
+</body>
+</html>

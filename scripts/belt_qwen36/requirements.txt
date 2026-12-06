@@ -1,0 +1,27 @@
+# ThinkBooster with Qwen3.6: newer vLLM and Transformers than ThinkBooster pins.
+# lm-polygraph goes in afterwards with --no-deps (it asks for Transformers 4).
+vllm==0.31.0
+transformers==5.17.0
+accelerate==1.15.0
+datasets
+peft
+pydantic-settings
+python-dotenv
+hydra-core==1.3.8
+word2number==1.1
+timeout_decorator==0.5.0
+Pebble==5.2.3
+ujson==6.1.0
+diskcache==5.6.3
+nltk==3.10.4
+rouge_score==0.1.2
+sacrebleu==2.6.0
+bert_score==0.3.13
+evaluate==0.4.6
+sentence_transformers==6.3.0
+scikit_learn==1.7.2
+scipy==1.15.3
+matplotlib==3.10.9
+spacy==3.8.18
+boostedprob
+parse

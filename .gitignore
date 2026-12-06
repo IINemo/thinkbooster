@@ -195,3 +195,7 @@ Qwen3/
 
 # Telegram bot logs
 telegram_bot_logs/
+.gstack/
+
+# Cloudflare wrangler cache
+.wrangler/
