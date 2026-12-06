@@ -147,6 +147,8 @@ def main():
         return ep
 
     for name, budget, prompts, metric in settings:
+        if mini:
+            cfg.paper_html = str(args.paper_html) if prompts else None
         cfg.strategy.metric = metric
         cfg.strategy.reasoning_tokens = budget
         cfg.output = str(args.output_dir / f"{args.setting}-{name}.json")

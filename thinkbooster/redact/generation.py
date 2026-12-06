@@ -40,7 +40,6 @@ class Turn:
     finish_reason: str
     logprobs: list[float] | None = None
     entropies: list[float] | None = None
-
     flops: int | None = None
 
     def uncertainty(self, metric):

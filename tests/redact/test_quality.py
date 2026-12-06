@@ -55,3 +55,54 @@ def test_constrained_hf_scores_raw_logits_and_counts_flops():
     assert turn.logprobs == pytest.approx([raw[3].item()])
     assert turn.entropies == pytest.approx([torch.special.entr(raw.exp()).sum().item()])
     assert turn.flops > 0
+
+
+def test_random_draw_also_covers_invalid_proposal():
+    from thinkbooster.redact.generation import Turn
+    from thinkbooster.strategies import StrategyReDAct
+
+    def model(text):
+        return lambda *args, **kwargs: Turn(
+            {"role": "assistant", "content": text}, 4, 1, "stop"
+        )
+
+    policy = StrategyReDAct(
+        model("invalid"), model("left"), mode="random", random_probability=1
+    )
+    result = policy.decide([], ["left"])
+    assert result["completed"] and result["metadata"]["deferred"]
+    assert result["trajectory"] == "left"
+
+
+def test_paper_templates_use_independent_reasoning_at_deferral():
+    from thinkbooster.redact.generation import Turn
+    from thinkbooster.strategies import StrategyReDAct
+
+    calls = []
+
+    def model(name):
+        def generate(messages, *args, **kwargs):
+            prompt = messages[0]["content"]
+            calls.append((name, prompt))
+            answer = name if prompt.startswith("reason ") else "left"
+            return Turn({"role": "assistant", "content": answer}, 4, 1, "stop", [-1.0])
+
+        return generate
+
+    templates = {
+        "reasoning": "reason {DESCRIPTION} {HISTORY} {AVAILABLE_COMMANDS}",
+        "action": "act {DESCRIPTION} {HISTORY} {THOUGHTS} {AVAILABLE_COMMANDS}",
+    }
+    policy = StrategyReDAct(
+        model("small"), model("large"), threshold=0.5, prompt_templates=templates
+    )
+    history = [
+        {"role": "system", "content": "goal"},
+        {"role": "user", "content": "north"},
+    ]
+    result = policy.decide(history, ["left", "right"])
+    assert result["metadata"]["deferred"] and calls[0][1] == calls[2][1]
+    assert "user: north" in calls[0][1] and "left\nright" in calls[0][1]
+    assert (
+        "small" in calls[1][1] and "large" in calls[3][1] and "small" not in calls[3][1]
+    )

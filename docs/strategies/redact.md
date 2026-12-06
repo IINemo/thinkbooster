@@ -57,7 +57,7 @@ python examples/redact_minigrid.py calibration_file=calibration.json output=resu
 
 Omit `calibration_file` for a single combined run. Override `small.device` and `large.device` with `cuda` or `mps` as appropriate. API backends accept `small.backend=api small.model=MODEL +small.base_url=URL +small.api_key_env=VARIABLE` and corresponding large-model overrides. Configure credentials through the named environment variable. The default API temperature and local greedy decoding make model settings comparable.
 
-Calibration runs only the small model. For each observed score, count the strictly greater scores across all calibration episodes and divide by the number of episodes. Choose the threshold closest to the requested number of deferrals per episode, preferring fewer deferrals in a tie. A random policy uses the target divided by the mean calibration episode length. Replay checks the small-model configuration, metric, generation limits and disjoint evaluation seeds. Use `strategy.threshold=VALUE` for a manual operating point in the comparison.
+Calibration runs only the small model. For each observed score, count the strictly greater scores across all calibration episodes and divide by the number of episodes. Choose the threshold closest to the requested number of deferrals per episode, preferring fewer deferrals in a tie. A random policy draws once per decision, including an invalid proposal, and uses the target divided by the mean calibration episode length. Each final invalid proposal counts in the length even though it has no uncertainty score. Version 2 calibration files preserve these decisions as JSON nulls. Refit older files before comparing random budgets. Set `target_rate=0.15` to derive the target count from the observed calibration length. The resulting evaluation rate can change when the expert changes the trajectory. Replay checks the small-model configuration, metric, generation limits and disjoint evaluation seeds. Use `strategy.threshold=VALUE` for a manual operating point in the comparison.
 
 The JSON report contains the threshold, calibration scores, seeds, selected actions, episode outcomes, latency and per-model calls and tokens. Each delegated decision incurs two small-model and two large-model generations. Prices can be supplied in USD per million input and output tokens, e.g. `'prices.small=[0.1,0.5]'`. The comparison reports unpriced runs with a null cost.
 
@@ -73,6 +73,25 @@ python examples/redact_alfworld.py calibration_file=alfworld-calibration.json ou
 ```
 
 The default calibration uses two games from `valid_seen`. All four policies replay the same two `valid_unseen` games with a 50-action budget. The JSON report records each game's split/task/trial ID. Override `calibration_games` and `evaluation_games` to select other disjoint games. Set `data_dir=/path/to/json_2.1.1` if the split directories are outside the default ALFWorld data location. The runner shares model, metric, threshold, token accounting and output options with MiniGrid. Each environment requires its own calibration. The measured runs report success, routing decisions, latency and per-model token counts for two Qwen2.5 model pairs. [ALFWorld results](../evaluation/results/redact_alfworld.md)
+
+## Paired quality and compute evaluation
+
+Use `constrain_actions=true` in the ALFWorld example to restrict greedy HF decoding to the current admissible commands. Both models receive the same restriction. EOS is permitted after a complete command, including when the command is a prefix of another valid one. The token budget must fit every command and EOS. PPL, SP and MTE use the original full-vocabulary logits at the selected token positions. This makes the selection rule explicit and keeps its mask from artificially inflating confidence.
+
+The MiniGrid example can take `paper_html=/path/to/paper.html`. It extracts figures 7 and 8 from arXiv:2604.07036v1, fills in the task, history, commands and the proposing model's own reasoning, and includes a digest of both templates in its calibration signature.
+
+The fixed 7B/14B study compares the two ALFWorld decoding settings on 36 calibration games and 45 held-out games covering all six task families. It draws one trial per task/scene identifier and excludes the previously inspected identifiers. For MiniGrid it crosses the short and paper prompts with reasoning budgets of 24 and 128 tokens on the original two seeds. Install both environment extras, download the ALFWorld data and run from the repository root:
+
+```sh
+curl -fL https://arxiv.org/html/2604.07036v1 -o /tmp/redact-paper.html
+python examples/redact_quality_study.py free --data-dir ~/.cache/alfworld/json_2.1.1 --output-dir study
+python examples/redact_quality_study.py constrained --data-dir ~/.cache/alfworld/json_2.1.1 --output-dir study
+python examples/redact_quality_study.py minigrid --paper-html /tmp/redact-paper.html --output-dir study
+```
+
+The primary comparison is PPL against small-only on matched free-decoding ALFWorld games. A positive lower 95% confidence bound for the success-rate difference supports a quality improvement. The report counts gains (only ReDAct wins) and losses (only the reference wins), computes a conservative paired interval from simultaneous exact bounds and reports the two-sided exact McNemar test. SP, MTE and the constrained variants are additional comparisons. For the paper's efficiency claim we examine PPL against large-only, the observed delegation rate and FLOPs together. Our operating criteria are a success-rate lower bound above −5 percentage points, a delegation rate from 12% to 18% and lower compute. The tolerance and margin are choices for this study. Estimates on two MiniGrid seeds are descriptive.
+
+Set `small.measure_flops=true large.measure_flops=true` in a standard HF comparison to count supported PyTorch forward operators during reasoning and action generation. Counts include rejected generations. Coverage depends on the PyTorch backend and excludes unsupported operators. The study reuses deterministic identical turns across policies. Every call is charged its full token count, operator FLOPs and measured generation time, even on cache hits. Its episode `seconds` is this sum of generation times, while `wall_seconds` is elapsed time including the environment and any cache hits. Scored turns in this study collect both logprobs and entropy. Standalone example timings use elapsed episode time.
 
 ## Tests
 

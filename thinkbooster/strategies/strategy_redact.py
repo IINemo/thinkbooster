@@ -59,6 +59,10 @@ class StrategyReDAct(StrategyBase):
 
     def decide(self, context, commands=None, sample_idx=0):
         """Select an action without advancing the environment."""
+        if self.constrain_actions and (not commands or self.tools):
+            raise ValueError(
+                "Constrained decoding requires a nonempty list of text commands"
+            )
         usage = {
             role: {"calls": 0, "input_tokens": 0, "output_tokens": 0}
             for role in self.generators
