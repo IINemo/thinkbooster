@@ -1,0 +1,10 @@
+defaults:
+  - redact_evaluation
+  - _self_
+
+environment: minigrid
+
+calibration_seeds: [993, 994, 995]
+evaluation_seeds: [42, 43, 44]
+# Local HTML of arXiv:2604.07036v1 for the exact figures 7 and 8.
+paper_html: null

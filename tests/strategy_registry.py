@@ -34,6 +34,14 @@ class StrategyInfo:
 
 REGISTERED_STRATEGIES = [
     StrategyInfo(
+        name="redact",
+        class_name="StrategyReDAct",
+        module_path="thinkbooster/strategies/strategy_redact.py",
+        test_dir="tests/redact",
+        required_tests=["test_redact_strategy.py", "test_minigrid.py"],
+        description="Action-level uncertainty-aware deferral between two models",
+    ),
+    StrategyInfo(
         name="belt",
         class_name="StrategyBELT",
         module_path="thinkbooster/strategies/strategy_belt.py",

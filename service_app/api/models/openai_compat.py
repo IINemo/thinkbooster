@@ -5,7 +5,7 @@ Implements the same interface as OpenAI's Chat Completions API.
 
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 
 
 class FunctionDefinition(BaseModel):
@@ -106,8 +106,16 @@ class ChatCompletionRequest(BaseModel):
     # Strategy selection
     tts_strategy: Optional[str] = Field(
         default="self_consistency",
-        description="TTS strategy: self_consistency, offline_bon, online_bon, beam_search",
+        description="TTS strategy: self_consistency, offline_bon, online_bon, beam_search, redact",
     )
+
+    redact_large_model: Optional[str] = Field(default=None, min_length=1)
+    redact_large_base_url: Optional[str] = Field(
+        default=None, description="Optional separate expert endpoint"
+    )
+    redact_large_api_key: Optional[SecretStr] = Field(default=None, exclude=True)
+    redact_threshold: Optional[float] = Field(default=None, allow_inf_nan=False)
+    redact_reasoning_tokens: int = Field(default=128, ge=1)
 
     # Self-consistency specific parameters
     num_paths: Optional[int] = Field(

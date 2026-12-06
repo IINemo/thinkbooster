@@ -172,6 +172,7 @@ belief scoring and stopping-policy configuration.
 
 | Strategy | Online/Offline | LLM Access | Prefill | Description |
 |---|---|---|---|---|
+| [ReDAct](docs/strategies/redact.md) | Online | Action logprobs or full logits | No | Defer uncertain environment actions to a second model |
 | Best-of-N | Offline | Black-box | No | Sample N solutions, select best by scorer |
 | Majority Voting | Offline | Black-box | No | Sample N solutions, select answer by majority vote |
 | Beam Search (ToT) | Online | Black-box | Yes | Explore tree of reasoning paths, prune by score |

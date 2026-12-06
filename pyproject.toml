@@ -45,6 +45,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+alfworld = ["alfworld==0.4.2"]
+minigrid = ["minigrid>=2.3,<4"]
 belt = [
     "huggingface-hub>=0.34.4",
     "omegaconf>=2.3.0",
