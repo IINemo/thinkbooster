@@ -9,7 +9,7 @@
     &nbsp;&nbsp;&nbsp;&nbsp;
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/partners/eth-white.png">
-      <img src="assets/partners/eth.png" alt="ETH Zürich" height="26">
+      <img src="assets/partners/eth.png" alt="ETH Zürich" height="64">
     </picture>
   </p>
 </div>
