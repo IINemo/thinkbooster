@@ -1,0 +1,25 @@
+defaults:
+  - strategy: redact
+  - _self_
+
+task: compare
+small:
+  backend: hf
+  model: Qwen/Qwen2.5-0.5B-Instruct
+  revision: 7ae557604adf67be50417f59c2c2f167def9a775
+  device: cpu
+large:
+  backend: hf
+  model: Qwen/Qwen2.5-3B-Instruct
+  revision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+  device: cpu
+max_steps: 50
+target: 1
+random_seed: 42
+# When set, load a previous calibration instead of fitting it again.
+calibration_file: null
+output: redact-results.json
+# Optional USD per million input and output tokens, e.g. [0.5, 1.5].
+prices:
+  small: null
+  large: null

@@ -37,7 +37,13 @@ jobs:
           cache: 'pip'
     - name: Install package and dev dependencies
       run: |
-        pip install -e ".[dev,minigrid]"
+        pip install -e ".[dev,minigrid,alfworld]"
+    - name: Fetch the official ALFWorld test game
+      run: |
+        curl -fsSL --retry 3 https://github.com/alfworld/alfworld/releases/download/0.4.2/json_2.1.3_tw-pddl.zip -o "$RUNNER_TEMP/alfworld.zip"
+        echo "5df77ea759f2211a4106082839ddbbb790f1ba4e7d097ed732cf453f72aa36cf  $RUNNER_TEMP/alfworld.zip" | sha256sum -c -
+        unzip -q "$RUNNER_TEMP/alfworld.zip" '*/trial_T20190908_050633_745514/game.tw-pddl' -d "$RUNNER_TEMP/alfworld"
+        echo "ALFWORLD_DATA=$RUNNER_TEMP/alfworld" >> "$GITHUB_ENV"
     - name: Validate strategy registry
       run: |
         python tests/strategy_registry.py --validate

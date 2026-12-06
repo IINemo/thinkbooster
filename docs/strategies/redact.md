@@ -61,6 +61,19 @@ Calibration runs only the small model. For each observed score, count the strict
 
 The JSON report contains the threshold, calibration scores, seeds, selected actions, episode outcomes, latency and per-model calls and tokens. Each delegated decision incurs two small-model and two large-model generations. Prices can be supplied in USD per million input and output tokens, e.g. `'prices.small=[0.1,0.5]'`. The comparison reports unpriced runs with a null cost.
 
+## Calibrate and evaluate on ALFWorld
+
+The text runner opens a named `game.tw-pddl` in TextWorld using ALFWorld's object names. On each turn both proposals see the current observation, interaction history and the admissible commands for that state. The environment executes the selected command once and reports success through its win flag. Invalid commands and the action limit end an episode.
+
+```sh
+pip install -e '.[dev,alfworld]'
+alfworld-download
+python examples/redact_alfworld.py task=calibrate target=1 output=alfworld-calibration.json
+python examples/redact_alfworld.py calibration_file=alfworld-calibration.json output=alfworld-results.json
+```
+
+The default calibration uses two games from `valid_seen`. All four policies replay the same two `valid_unseen` games with a 50-action budget. The JSON report records each game's split/task/trial ID. Override `calibration_games` and `evaluation_games` to select other disjoint games. Set `data_dir=/path/to/json_2.1.1` if the split directories are outside the default ALFWorld data location. The runner shares model, metric, threshold, token accounting and output options with MiniGrid. Each environment requires its own calibration.
+
 ## Tests
 
 ```sh

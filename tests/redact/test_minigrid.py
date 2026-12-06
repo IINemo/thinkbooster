@@ -55,7 +55,9 @@ def test_hydra_calibration_replay_and_manual_threshold(tmp_path, monkeypatch):
     def always_left(messages, limit, metric=None, tools=None):
         return Turn({"role": "assistant", "content": "left"}, 5, 1, "stop", [-0.4])
 
-    monkeypatch.setattr(example, "generator", lambda cfg: always_left)
+    monkeypatch.setattr(
+        "thinkbooster.redact.evaluation.generator", lambda cfg: always_left
+    )
     output = tmp_path / "calibration.json"
     with initialize_config_dir(version_base=None, config_dir=str(root / "config")):
         cfg = compose(
