@@ -27,6 +27,10 @@ python examples/redact_minigrid.py \
 
 The resulting JSON contains the configuration, calibration scores and per-step routing decisions. The default benchmark configuration supports a 50-action horizon. See the [strategy guide](../../strategies/redact.md) for calibration replay and other backends.
 
+## Qwen2.5-7B and 14B on ClearAI
+
+A separate GPU smoke run used Qwen2.5-7B and 14B on the same maps with a 24-token reasoning budget. All four policies won 0/2. Replaying ReDAct's actions in MiniGrid showed that all 20 decisions on seed 42 were `pickup` and left the state unchanged. On seed 43, 19 of 20 decisions left the state unchanged. The router delegated twice across the 40 decisions. These traces motivated the comparison of reasoning budgets and prompt templates. [GPU trajectories and calibration](https://app.clearai.innopolis.university/projects/e79f280a5faa40beb77fb67d5df856b9/experiments/04c7240906c942c88fa21505adfe518b/output/log)
+
 ## HTTP and native tool checks
 
 A separate live HTTP test used the local Ollama OpenAI-compatible endpoint with `qwen3:4b-instruct-2507-q8_0` and `gemma3:4b`. Both forced routing branches returned the legal action. In a separate capability probe, Qwen returned a matching logprob for the text action `forward`. The endpoint returned HTTP 400 for a tool request with logprobs enabled, including with streaming explicitly disabled. With logprobs disabled it returned the structured function call and zero scoreable tokens. The local Hugging Face Qwen2.5-0.5B test obtained exact entropy for the generated tool call from full logits.

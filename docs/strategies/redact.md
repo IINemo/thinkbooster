@@ -76,6 +76,8 @@ The default calibration uses two games from `valid_seen`. All four policies repl
 
 ## Paired quality and compute evaluation
 
+The paired study report records measured outcomes and compute on the selected Qwen2.5 models. [Held-out results](../evaluation/results/redact_paired_quality.md)
+
 Use `constrain_actions=true` in the ALFWorld example to restrict greedy HF decoding to the current admissible commands. Both models receive the same restriction. EOS is permitted after a complete command, including when the command is a prefix of another valid one. The token budget must fit every command and EOS. PPL, SP and MTE use the original full-vocabulary logits at the selected token positions. This makes the selection rule explicit and keeps its mask from artificially inflating confidence.
 
 The MiniGrid example can take `paper_html=/path/to/paper.html`. It extracts figures 7 and 8 from arXiv:2604.07036v1, fills in the task, history, commands and the proposing model's own reasoning, and includes a digest of both templates in its calibration signature.
