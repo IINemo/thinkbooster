@@ -627,6 +627,9 @@ from the test distribution; on MATH-500 a refit adds nothing over picking a pric
 - MBZUAI and ETH Zürich logos above the demo's title (`demo/logos/`, same height with the logo
   centred; `demo_page.py` inlines them, CSS turns them white in dark mode). On phones the
   previous/next links now wrap instead of running off the screen.
+- The demo's header links to github.com/IINemo/thinkbooster, with a QR code for the room
+  (`qrencode -t SVG --svg-path`, inline in `demo/template.html`; checked to decode to that URL).
+  On phones only the link shows.
 
 ## Open items
 
