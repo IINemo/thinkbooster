@@ -1,6 +1,17 @@
 <div align="center">
   <img src="assets/logo.png" alt="ThinkBooster logo" width="140" />
   <h1>ThinkBooster: A Unified Framework for Accurate and Efficient LLM Reasoning</h1>
+  <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/mbzuai-white.png">
+      <img src="assets/partners/mbzuai.png" alt="MBZUAI" height="64">
+    </picture>
+    &nbsp;&nbsp;&nbsp;&nbsp;
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/partners/eth-white.png">
+      <img src="assets/partners/eth.png" alt="ETH Zürich" height="26">
+    </picture>
+  </p>
 </div>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
