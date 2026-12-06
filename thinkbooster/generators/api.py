@@ -147,6 +147,13 @@ class StepCandidateGeneratorThroughAPI(StepCandidateGeneratorBase):
     # Initialization helpers
     # =========================================================================
 
+    def as_action_generator(self):
+        """Use this endpoint for complete, scored ReDAct actions."""
+        from thinkbooster.redact.generation import APIActionGenerator
+
+        model = self._generation_model
+        return APIActionGenerator(model.client, model.model_path, self.temperature)
+
     def _init_detector(self, detector: Optional[ThinkingMarkerDetector]):
         """Initialize detector and derive stop tokens from it.
 

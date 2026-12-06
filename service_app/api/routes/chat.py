@@ -37,6 +37,7 @@ from service_app.core.visual_debugger_demo import (
     SUPPORTED_STRATEGIES,
 )
 from thinkbooster.models.tool_calls import assistant_message_text
+from thinkbooster.redact.generation import ActionEvidenceError
 from thinkbooster.strategies.strategy_base import StrategyCancelled
 
 log = logging.getLogger(__name__)
@@ -46,7 +47,13 @@ router = APIRouter()
 # Active streaming requests: request_id → cancel Event
 _active_requests: Dict[str, threading.Event] = {}
 
-_VALID_STRATEGIES = {"self_consistency", "offline_bon", "online_bon", "beam_search"}
+_VALID_STRATEGIES = {
+    "redact",
+    "self_consistency",
+    "offline_bon",
+    "online_bon",
+    "beam_search",
+}
 _VALID_SCORERS = {"entropy", "perplexity", "sequence_prob", "prm"}
 
 
@@ -171,6 +178,25 @@ async def create_chat_completion(
                 "a vLLM server with tool parsing enabled.",
             )
 
+        if request.tts_strategy == "redact":
+            if not request.redact_large_model or request.redact_threshold is None:
+                raise HTTPException(
+                    400,
+                    detail="ReDAct requires redact_large_model and redact_threshold",
+                )
+            if (
+                request.tts_scorer
+                and "tts_scorer" in request.model_fields_set
+                and request.tts_scorer not in {"perplexity", "sequence_prob"}
+            ):
+                raise HTTPException(
+                    400, detail="API ReDAct supports perplexity or sequence_prob"
+                )
+            if not request.model_base_url and _resolve_provider(request) == "vllm":
+                raise HTTPException(
+                    400, detail="Specify model_base_url for a vLLM ReDAct endpoint"
+                )
+
         # SSE streaming path
         if request.stream:
             return _handle_streaming(request)
@@ -178,6 +204,8 @@ async def create_chat_completion(
         # Non-streaming path
         return _handle_sync(request)
 
+    except ActionEvidenceError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -458,7 +486,15 @@ def _build_strategy_config(request: ChatCompletionRequest) -> Dict[str, Any]:
         "reasoning_effort": request.reasoning_effort,
         "seed": request.seed,
         # vLLM TTS params
-        "scorer_type": request.tts_scorer or "entropy",
+        "scorer_type": (
+            "perplexity"
+            if request.tts_strategy == "redact"
+            and "tts_scorer" not in request.model_fields_set
+            else request.tts_scorer or "entropy"
+        ),
+        "redact_large_model": request.redact_large_model,
+        "redact_threshold": request.redact_threshold,
+        "redact_reasoning_tokens": request.redact_reasoning_tokens,
         "num_trajectories": request.tts_num_trajectories,
         "candidates_per_step": request.tts_candidates_per_step,
         "beam_size": request.tts_beam_size,
@@ -563,6 +599,12 @@ def _build_response(
     prompt_text = " ".join(assistant_message_text(msg) for msg in messages)
     prompt_tokens = estimate_tokens(prompt_text)
     completion_tokens = metadata.get("total_tokens", estimate_tokens(trajectory))
+
+    if strategy_type == "redact":
+        if not result["completed"]:
+            raise ValueError("ReDAct selected an incomplete or invalid action")
+        prompt_tokens = result["token_stats"]["input_tokens"]
+        completion_tokens = result["token_stats"]["output_tokens"]
 
     response = ChatCompletionResponse(
         id=f"chatcmpl-{uuid.uuid4().hex[:12]}",

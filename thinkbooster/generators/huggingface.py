@@ -234,6 +234,12 @@ class StepCandidateGeneratorThroughHuggingface(StepCandidateGeneratorBase):
     # Common utilities
     # =========================================================================
 
+    def as_action_generator(self):
+        """Use this causal LM for complete actions with original token logits."""
+        from thinkbooster.redact.generation import HFActionGenerator
+
+        return HFActionGenerator(self.model.model, self.model.tokenizer)
+
     def _tokenize(
         self,
         prompt: str,

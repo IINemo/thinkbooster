@@ -8,6 +8,7 @@ from .strategy_belt import StrategyBELT
 from .strategy_chain_of_thought import StrategyChainOfThought
 from .strategy_extended_thinking import StrategyExtendedThinking
 from .strategy_online_best_of_n import StrategyOnlineBestOfN
+from .strategy_redact import StrategyReDAct
 from .strategy_self_consistency import StrategySelfConsistency
 from .strategy_uncertainty_cot import StrategyUncertaintyCoT
 
@@ -23,6 +24,7 @@ except ImportError:
 __all__ = [
     "StrategyBaseline",
     "StrategyBELT",
+    "StrategyReDAct",
     "StrategyOnlineBestOfN",
     "StrategyOfflineBestOfN",
     "StrategyBeamSearch",

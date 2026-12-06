@@ -334,6 +334,34 @@ class StrategyManager:
         """
         strategy_config = strategy_config or {}
 
+        if strategy_type == "redact":
+            from thinkbooster.redact.generation import APIActionGenerator
+            from thinkbooster.strategies.strategy_redact import StrategyReDAct
+
+            endpoint = strategy_config.get("model_base_url")
+            # Caller-supplied endpoints use caller credentials or a local placeholder.
+            key = strategy_config.get("tts_api_key") or ("unused" if endpoint else None)
+            client = self._get_or_create_client(
+                strategy_config.get("provider", "openrouter"),
+                endpoint,
+                key,
+            )
+            temperature = strategy_config.get("temperature", 0)
+            strategy = StrategyReDAct(
+                APIActionGenerator(client, model_name, temperature),
+                APIActionGenerator(
+                    client, strategy_config["redact_large_model"], temperature
+                ),
+                threshold=strategy_config["redact_threshold"],
+                metric=strategy_config.get("scorer_type", "perplexity"),
+                reasoning_tokens=strategy_config.get("redact_reasoning_tokens", 128),
+                action_tokens=strategy_config.get("max_tokens", 48),
+                tools=strategy_config.get("chat_completion_kwargs"),
+            )
+            if cancel_event is not None:
+                strategy.set_cancel_event(cancel_event)
+            return strategy
+
         # Check if API backend is requested
         use_api_backend = bool(
             strategy_config.get("tts_api_key")

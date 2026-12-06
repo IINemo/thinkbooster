@@ -106,8 +106,12 @@ class ChatCompletionRequest(BaseModel):
     # Strategy selection
     tts_strategy: Optional[str] = Field(
         default="self_consistency",
-        description="TTS strategy: self_consistency, offline_bon, online_bon, beam_search",
+        description="TTS strategy: self_consistency, offline_bon, online_bon, beam_search, redact",
     )
+
+    redact_large_model: Optional[str] = Field(default=None, min_length=1)
+    redact_threshold: Optional[float] = Field(default=None, allow_inf_nan=False)
+    redact_reasoning_tokens: int = Field(default=128, ge=1)
 
     # Self-consistency specific parameters
     num_paths: Optional[int] = Field(
